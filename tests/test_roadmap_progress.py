@@ -66,6 +66,13 @@ class AverageTests(unittest.TestCase):
     def test_no_tickets_is_none(self):
         self.assertIsNone(rp.average_progress([]))
 
+    def test_empty_epic_scores_0(self):
+        items = [{"bucket": rp.BUCKET_RELEASED}, {"bucket": rp.BUCKET_RELEASED}, {"bucket": rp.BUCKET_EMPTY_EPIC}]
+        self.assertAlmostEqual(rp.average_progress(items), 200 / 3)
+
+    def test_ticket_count_leaves_out_empty_epics(self):
+        self.assertEqual(rp.ticket_count([{"bucket": rp.BUCKET_TODO}, {"bucket": rp.BUCKET_EMPTY_EPIC}]), 1)
+
     def test_bucket_counts(self):
         counts = rp.bucket_counts([{"bucket": rp.BUCKET_TODO}, {"bucket": rp.BUCKET_TODO}])
         self.assertEqual(counts[rp.BUCKET_TODO], 2)
@@ -90,7 +97,8 @@ class _Resp:
 
 
 CONFIG = {"groups": [{"name": "G1", "label": "RC2_G1_X", "topics": [
-    {"name": "T1", "label": "RC2_G1_T1_A"}, {"name": "T2", "label": "RC2_G1_T2_B"}, {"name": "T3", "label": "RC2_G1_T3_C"}]}]}
+    {"name": "T1", "label": "RC2_G1_T1_A"}, {"name": "T2", "label": "RC2_G1_T2_B"}, {"name": "T3", "label": "RC2_G1_T3_C"},
+    {"name": "T4", "label": "RC2_G1_T4_D"}]}]}
 
 
 def _fake_get(url, headers=None, auth=None, params=None, timeout=None):
@@ -98,9 +106,13 @@ def _fake_get(url, headers=None, auth=None, params=None, timeout=None):
         return _Resp([{"id": "customfield_123", "name": "Epic Link"}])
     jql = params["jql"]
     if "issuetype = Epic" in jql:
-        return _Resp({"total": 2, "issues": [
+        return _Resp({"total": 4, "issues": [
             {"key": "E-1", "fields": {"summary": "Epic 1", "labels": ["rc2_g1_t1_a", "other"]}},
             {"key": "E-2", "fields": {"summary": "Epic 2", "labels": ["RC2_G1_T1_A", "RC2_G1_T2_B"]}},
+            {"key": "E-3", "fields": {"summary": "Empty done", "labels": ["RC2_G1_T4_D"],
+                                      "status": {"name": "Resolved", "statusCategory": {"key": "done"}}}},
+            {"key": "E-4", "fields": {"summary": "Empty open", "labels": ["RC2_G1_T4_D", "RC2_G1_T2_B"],
+                                      "status": {"name": "Open", "statusCategory": {"key": "new"}}}},
         ]})
     children = [
         {"key": "S-1", "fields": {**_fields("Done", [("R1", True)], "done"), "customfield_123": "E-1"}},
@@ -116,13 +128,19 @@ class LoadTopicProgressTests(unittest.TestCase):
     def test_groups_tickets_by_topic_and_paginates(self):
         with mock.patch.object(rp, "PAGE_SIZE", 2), mock.patch.object(rp.requests, "get", side_effect=_fake_get):
             result = rp.load_topic_progress("https://jira", "tok", "Bearer", "", CONFIG, "P")
-        t1, t2, t3 = result["RC2_G1_T1_A"], result["RC2_G1_T2_B"], result["RC2_G1_T3_C"]
+        t1, t2, t3, t4 = (result[k] for k in ("RC2_G1_T1_A", "RC2_G1_T2_B", "RC2_G1_T3_C", "RC2_G1_T4_D"))
         self.assertEqual([e["key"] for e in t1["epics"]], ["E-1", "E-2"])
         self.assertEqual(sorted(t["key"] for t in t1["tickets"]), ["S-1", "S-2", "S-3", "S-4"])
         self.assertEqual(t1["progress"], (100 + 0 + 90 + 50) / 4)
-        self.assertEqual(sorted(t["key"] for t in t2["tickets"]), ["S-3", "S-4"])
-        self.assertEqual(t2["progress"], 70)
+        # E-4 has no tickets: one extra item at 0 %
+        self.assertEqual(sorted(t["key"] for t in t2["tickets"]), ["E-4", "S-3", "S-4"])
+        self.assertAlmostEqual(t2["progress"], (90 + 50 + 0) / 3)
         self.assertEqual(t3, {"epics": [], "tickets": [], "progress": None})
+        # Only empty Epics: each one item at 0 %, whatever the Epic status
+        self.assertEqual([(t["key"], t["status"], t["bucket"]) for t in t4["tickets"]],
+                         [("E-3", "Resolved", rp.BUCKET_EMPTY_EPIC), ("E-4", "Open", rp.BUCKET_EMPTY_EPIC)])
+        self.assertEqual(t4["progress"], 0)
+        self.assertEqual(rp.ticket_count(t4["tickets"]), 0)
 
     def test_jira_error_is_raised(self):
         with mock.patch.object(rp.requests, "get", return_value=_Resp({"errorMessages": ["bad jql"]}, 400)):

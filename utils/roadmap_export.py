@@ -26,7 +26,7 @@ FULL_CIRCLE = 21600000          # DrawingML angles: 60000ths of a degree
 TWELVE_O_CLOCK = 16200000
 DEFAULT_TITLE = "ReCall2 | Project KPIs by initiative"
 DEFAULT_SUBTITLE = ("Progress per topic from the tickets under its Epics: closed & released 100%, "
-                    "closed 90%, in progress 50%, to do 0%.")
+                    "closed 90%, in progress 50%, to do 0%, Epic with no tickets 0%.")
 DEFAULT_BANNER = "Product Vision Q3/2026 – Q4/2027"
 MIN_HEADING_PT = 10               # title and subtitle shrink down to this size to stay on one line
 

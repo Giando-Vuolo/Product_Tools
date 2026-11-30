@@ -9,7 +9,10 @@ Tickets counted for a Topic: every child of the Epics that carry the Topic label
          IN_PROGRESS_STATUSES even though Jira files it under To Do ("Ready for testing")
 - 0 %:   To Do
 
-The Topic progress is the plain average: every ticket weighs the same.
+An Epic with no tickets under it counts as one item of its own, "No tickets", scored 0 %
+whatever the Epic's status, so empty Epics pull the Topic down instead of being left out.
+
+The Topic progress is the plain average: every ticket (and every empty Epic) weighs the same.
 """
 import logging
 import os
@@ -33,7 +36,8 @@ BUCKET_RELEASED = "Closed & released"
 BUCKET_CLOSED = "Closed, not released"
 BUCKET_PROGRESS = "In progress"
 BUCKET_TODO = "To do"
-BUCKET_SCORES = {BUCKET_RELEASED: 100, BUCKET_CLOSED: 90, BUCKET_PROGRESS: 50, BUCKET_TODO: 0}
+BUCKET_EMPTY_EPIC = "No tickets"   # an Epic without any ticket under it, counted as one item
+BUCKET_SCORES = {BUCKET_RELEASED: 100, BUCKET_CLOSED: 90, BUCKET_PROGRESS: 50, BUCKET_TODO: 0, BUCKET_EMPTY_EPIC: 0}
 
 # Fallback ids of the Epic Link custom field when the field list cannot be read
 EPIC_LINK_FALLBACKS = ["customfield_10014", "customfield_10000", "customfield_10008", "customfield_10009"]
@@ -69,6 +73,11 @@ def bucket_counts(tickets):
     for t in tickets:
         counts[t["bucket"]] += 1
     return counts
+
+
+def ticket_count(items):
+    """Number of real tickets, leaving out the empty Epics counted as items."""
+    return sum(1 for t in items if t["bucket"] != BUCKET_EMPTY_EPIC)
 
 
 def _quote(value):
@@ -140,7 +149,8 @@ def load_topic_progress(server, token, auth_type, email, config, project_key="",
     """Progress of every configured Topic.
 
     Returns {topic label: {"epics": [{"key", "summary"}], "tickets": [{"key", "summary", "status",
-    "epic", "fix_versions", "bucket"}], "progress": float | None}}. Raises JiraError when Jira fails.
+    "epic", "fix_versions", "bucket"}], "progress": float | None}}. An Epic without tickets appears
+    in "tickets" as one item for itself with bucket BUCKET_EMPTY_EPIC. Raises JiraError when Jira fails.
     """
     labels = [t["label"] for g in config.get("groups", []) for t in g["topics"] if t["label"]]
     result = {label: {"epics": [], "tickets": [], "progress": None} for label in labels}
@@ -149,8 +159,8 @@ def load_topic_progress(server, token, auth_type, email, config, project_key="",
     jira = _Jira(server, token, auth_type, email)
     by_lower = {label.lower(): label for label in labels}
 
-    epics = jira.search(epics_jql(labels, project_key), ["summary", "labels"])
-    topics_of_epic = {}
+    epics = jira.search(epics_jql(labels, project_key), ["summary", "labels", "status"])
+    topics_of_epic, epic_info = {}, {}
     for epic in epics:
         fields = epic.get("fields") or {}
         for label in fields.get("labels") or []:
@@ -158,6 +168,7 @@ def load_topic_progress(server, token, auth_type, email, config, project_key="",
             if topic:
                 result[topic]["epics"].append({"key": epic["key"], "summary": fields.get("summary", "")})
                 topics_of_epic.setdefault(epic["key"], []).append(topic)
+                epic_info[epic["key"]] = fields
 
     epic_keys = list(topics_of_epic)
     if epic_keys:
@@ -181,6 +192,17 @@ def load_topic_progress(server, token, auth_type, email, config, project_key="",
                 }
                 for topic in topics_of_epic[epic_key]:
                     result[topic]["tickets"].append(ticket)
+
+    epics_with_tickets = {epic for _, epic in seen}
+    for epic_key, topics in topics_of_epic.items():
+        if epic_key in epics_with_tickets:
+            continue
+        fields = epic_info[epic_key]
+        item = {"key": epic_key, "summary": fields.get("summary", ""),
+                "status": (fields.get("status") or {}).get("name", ""),
+                "epic": epic_key, "fix_versions": "", "bucket": BUCKET_EMPTY_EPIC}
+        for topic in topics:
+            result[topic]["tickets"].append(item)
 
     for data in result.values():
         data["progress"] = average_progress(data["tickets"])

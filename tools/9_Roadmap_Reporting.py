@@ -278,7 +278,8 @@ elif step == STEPS[1]:
         st.caption(
             "Per ticket under the Epics with each Topic label: **100%** closed in a released version "
             f"(or in *{rp.NOT_RELEASE_RELEVANT}*) · **90%** closed, version not released yet · "
-            "**50%** in progress (no resolution, *Ready for testing* included) · **0%** To Do. The Topic is the average; every ticket weighs the same.")
+            "**50%** in progress (no resolution, *Ready for testing* included) · **0%** To Do · "
+            "**0%** an Epic with no tickets (counted as one item). The Topic is the average; every item weighs the same.")
 
     if load_clicked:
         server = st.session_state.get("jira_server")
@@ -314,7 +315,7 @@ elif step == STEPS[1]:
                                 "Progress": None if info["progress"] is None else round(info["progress"], 1),
                                 "Due date": topic.get("due") or None,
                                 "Due status": rl.DUE_STATUS[topic["status"]][0] if topic.get("status") else None,
-                                "Epics": len(info["epics"]), "Tickets": len(info["tickets"]), **counts})
+                                "Epics": len(info["epics"]), "Tickets": rp.ticket_count(info["tickets"]), **counts})
         st.dataframe(pd.DataFrame(summary), hide_index=True, width="stretch",
                      column_config={"Progress": st.column_config.ProgressColumn(
                          "Progress", format="%.0f%%", min_value=0, max_value=100)})
@@ -323,7 +324,11 @@ elif step == STEPS[1]:
                 info = progress.get(topic["label"])
                 if not info or not info["tickets"]:
                     continue
-                with st.expander(f"{group['name']} › {topic['name']} · {len(info['tickets'])} tickets"):
+                empty = len(info["tickets"]) - rp.ticket_count(info["tickets"])
+                label = f"{group['name']} › {topic['name']} · {rp.ticket_count(info['tickets'])} tickets"
+                if empty:
+                    label += f" · {empty} Epics with no tickets"
+                with st.expander(label):
                     tickets = pd.DataFrame(info["tickets"])
                     tickets["Score"] = tickets["bucket"].map(rp.BUCKET_SCORES)
                     st.dataframe(
@@ -361,7 +366,10 @@ else:
                     elif not info["epics"]:
                         hover = "No Epics with this label"
                     else:
-                        hover = f"{len(info['tickets'])} tickets · {len(info['epics'])} Epics"
+                        empty = len(info["tickets"]) - rp.ticket_count(info["tickets"])
+                        hover = f"{rp.ticket_count(info['tickets'])} tickets · {len(info['epics'])} Epics"
+                        if empty:
+                            hover += f" ({empty} with no tickets)"
                     pct_text = "–" if pct is None else f"{pct:.0f}%"
                     due_html = ""
                     if topic.get("due"):
