@@ -32,9 +32,10 @@ def test_kpi_toggle_is_in_ingestion_and_survives_tab_switch():
     assert not at.exception
 
 
-def test_kpi_table_reflects_metrics_when_section_already_enabled():
+def test_kpi_table_reflects_metrics_when_section_already_enabled(monkeypatch):
     """Section already enabled (previous run / env default) and metrics computed later:
     the table must show without touching the KPI selector."""
+    monkeypatch.setenv("DEFAULT_INCLUDED_SPRINT_KPIS", "Committed")
     at = AppTest.from_file(PAGE, default_timeout=60)
     at.session_state["include_sprint_kpis"] = True
     at.run()
