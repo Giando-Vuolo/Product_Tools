@@ -136,13 +136,8 @@ def default_sprint_review_kpis():
                 parsed.append(name)
         if parsed:
             return parsed
-    default = [
-        VANGUARD_KPI,
-        SBOM_KPI,
-        "Coverage %",
-        "Security Issues",
-        "Code Smells",
-    ]
+    # The quality KPIs that are still sources (SonarQube and SBOM Inventory were dropped): one per Vanguard account
+    default = vanguard_kpis()
     return [name for name in default if name in catalog]
 
 
