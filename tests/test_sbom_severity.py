@@ -53,7 +53,7 @@ class FindingsByStageTests(unittest.TestCase):
             cves_response([cve("CRITICAL", "prod", "prelive"), cve("HIGH", "prod"), cve("LOW", "dev")], "page2"),
             cves_response([cve("HIGH", {"name": "recall2-PRELIVE", "status": "ACTIVE", "is_prod_stage": False})]),
         ]
-        with mock.patch.dict(os.environ, ENV), mock.patch.object(sh.requests, "get", side_effect=pages) as get:
+        with mock.patch.dict(os.environ, ENV, clear=True), mock.patch.object(sh.requests, "get", side_effect=pages) as get:
             by_stage = sh.fetch_findings_by_stage()
         self.assertEqual(get.call_args_list[0].args, ("https://sbom.test/ns/ns/apps/a1/cves",))
         self.assertEqual(get.call_args_list[1].kwargs["params"], {"next": "page2"})
@@ -65,17 +65,17 @@ class FindingsByStageTests(unittest.TestCase):
                          "PROD: Critical 1 · High 1 · Medium 0 · Low 0  \nPRELIVE: Critical 1 · High 1 · Medium 0 · Low 0")
 
     def test_missing_stage_lists_the_stages_found(self):
-        with mock.patch.dict(os.environ, ENV), \
+        with mock.patch.dict(os.environ, ENV, clear=True), \
                 mock.patch.object(sh.requests, "get", return_value=cves_response([cve("HIGH", "production")])):
             text = sh.format_stage_breakdown(sh.fetch_findings_by_stage())
         self.assertIn("PROD: stage not found", text)
         self.assertTrue(text.endswith("Stages in SBOM: production"))
 
     def test_configured_stages_and_errors(self):
-        with mock.patch.dict(os.environ, {**ENV, "SBOM_STAGES": "production"}), \
+        with mock.patch.dict(os.environ, {**ENV, "SBOM_STAGES": "production"}, clear=True), \
                 mock.patch.object(sh.requests, "get", return_value=cves_response([cve("MEDIUM", "production")])):
             self.assertEqual(sh.fetch_findings_by_stage()["stages"]["production"]["medium"], 1)
-        with mock.patch.dict(os.environ, ENV), mock.patch.object(sh.requests, "get", return_value=mock.Mock(status_code=403)):
+        with mock.patch.dict(os.environ, ENV, clear=True), mock.patch.object(sh.requests, "get", return_value=mock.Mock(status_code=403)):
             with self.assertRaisesRegex(Exception, "HTTP 403"):
                 sh.fetch_findings_by_stage()
 
