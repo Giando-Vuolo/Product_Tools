@@ -137,11 +137,11 @@ def default_sprint_review_kpis():
         if parsed:
             return parsed
     default = [
-        "Committed",
-        "Delivered",
-        "Open Bugs (Sev A+B)",
-        "Critical Bugs (Sev A)",
-        "Avg Cycle Time (Days)",
+        VANGUARD_KPI,
+        SBOM_KPI,
+        "Coverage %",
+        "Security Issues",
+        "Code Smells",
     ]
     return [name for name in default if name in catalog]
 
