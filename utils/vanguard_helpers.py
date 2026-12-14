@@ -53,6 +53,41 @@ def _severity_of(finding):
     return severity if severity in SEVERITIES else "other"
 
 
+def _short_resource(finding):
+    """Resource a finding is about, without account ids or ARN prefixes (it ends up in a shared PDF)."""
+    reference = finding.get("reference") if isinstance(finding.get("reference"), dict) else {}
+    resource = str(reference.get("resource") or "").strip()
+    if not resource:
+        return ""
+    if resource.startswith("arn:"):
+        return resource.rsplit(":", 1)[-1].rsplit("/", 1)[-1]
+    parts = [part for part in resource.split("/") if part]
+    return "/".join(parts[-2:])  # e.g. /aws/rds/instance/prod-db/postgresql -> prod-db/postgresql
+
+
+def _day(value):
+    return str(value or "")[:10]
+
+
+def _must_detail(finding, label):
+    """What the Sprint Review PDF shows for a Must finding: what failed, where, deadline and how to fix it."""
+    reference = finding.get("reference") if isinstance(finding.get("reference"), dict) else {}
+    classification = finding.get("classification") if isinstance(finding.get("classification"), dict) else {}
+    return {
+        "id": finding["id"],
+        "account": label,
+        "title": str(finding.get("message") or reference.get("finding_type") or "Finding").strip(),
+        "category": str(finding.get("category") or "").strip(),
+        "resource": _short_resource(finding),
+        "region": str(reference.get("region") or "").strip(),
+        "created": _day(finding.get("created")),
+        "resolve_until": _day(finding.get("resolve_until")),
+        "evaluation": str(finding.get("evaluation") or "").strip(),
+        "urgency": str(classification.get("urgency") or "").strip(),
+        "remedy": str(finding.get("remedy") or "").strip(),
+    }
+
+
 def _auth_url():
     return os.getenv("VANGUARD_AUTH_URL", "").strip() or "https://auth.api.your-company.com/oauth2/token"
 
@@ -168,7 +203,7 @@ def fetch_platform_findings_summary():
                              f"(accounts: {', '.join(sorted(names.values())) or 'none'}). No count was saved.")
 
         params = {"state": "open", "preview": "false", "page_size": 100}
-        findings_in_scope, cursors = {}, set()
+        findings_in_scope, cursors, musts = {}, set(), []
         # A safety ceiling fails explicitly rather than returning a partial KPI.
         for _ in range(1000):
             payload = _read_json(requests.get(
@@ -187,6 +222,8 @@ def fetch_platform_findings_summary():
                 if label:
                     findings_in_scope[finding["id"]] = (label, _counts_of(finding), _severity_of(finding),
                                                         str(finding.get("created") or ""))
+                    if _severity_of(finding) == "must":
+                        musts.append(_must_detail(finding, label))
 
             last_key = payload.get("last_key")
             if last_key is None or last_key == "":
@@ -198,7 +235,8 @@ def fetch_platform_findings_summary():
                     for c in ACCOUNT_COUNTS:
                         accounts[label][c] += counts[c]
                 # "findings": id -> creation timestamp, used for the new/closed comparison between sprints
-                return {"total": len(findings_in_scope), "accounts": accounts,
+                musts.sort(key=lambda m: (m["resolve_until"] or "9999", m["title"]))
+                return {"total": len(findings_in_scope), "accounts": accounts, "musts": musts,
                         "findings": {fid: created for fid, (_l, _c, _s, created) in findings_in_scope.items()}}
             if not isinstance(last_key, str) or last_key in cursors:
                 raise ValueError("Vanguard pagination did not complete. No count was saved.")

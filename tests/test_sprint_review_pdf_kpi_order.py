@@ -116,3 +116,32 @@ def test_without_any_vanguard_data_nothing_is_drawn():
     config = _vanguard_config(["Open findings, Vanguard PROD"])
     config["current_sprint_metrics"]["vanguard"] = {}
     assert "Vanguard findings:" not in _pdf_text(config)
+
+
+MUST = {"id": "m1", "account": "PROD", "title": "Secret is encrypted with an AWS managed KMS key", "category": "compliance",
+        "resource": "recall2-grafana-slack-webhook-url", "region": "eu-west-1", "created": "2026-12-14",
+        "resolve_until": "2026-12-24", "remedy": "Use AWS KMS encryption with a customer managed key."}
+
+
+def test_each_must_is_listed_under_the_card_with_its_explanation():
+    config = _vanguard_config(["Open findings, Vanguard PROD"])
+    config["current_sprint_metrics"]["vanguard"] = {**VANGUARD, "musts": [MUST, {**MUST, "id": "m2", "title": "Second must"}]}
+    text = _pdf_text(config)
+    assert text.index("Vanguard · PROD") < text.index("Must findings (2)") < text.index("Outlook:")
+    assert "Secret is encrypted with an AWS managed KMS key" in text and "Second must" in text
+    assert "How to fix: Use AWS KMS encryption" in text
+    assert "resolve until 2026-12-24" in text and "recall2-grafana-slack-webhook-url" in text
+
+
+def test_must_list_is_capped_and_says_how_many_are_missing():
+    config = _vanguard_config(["Open findings, Vanguard PROD"])
+    config["current_sprint_metrics"]["vanguard"] = {**VANGUARD, "musts": [{**MUST, "id": str(i), "title": f"Must {i}"} for i in range(11)]}
+    text = _pdf_text(config)
+    assert "Must findings (11)" in text and "Must 7" in text and "Must 8" not in text
+    assert "+ 3 more must findings in Vanguard." in text
+
+
+def test_no_musts_means_no_must_section():
+    config = _vanguard_config(["Open findings, Vanguard PROD"])
+    config["current_sprint_metrics"]["vanguard"] = {**VANGUARD, "musts": []}
+    assert "Must findings" not in _pdf_text(config)

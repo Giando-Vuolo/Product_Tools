@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import requests
 
 from utils.kpi_helpers import normalize_kpi_header, parse_confluence_html_table, sprint_kpi_summary_df, vanguard_totals
-from utils.vanguard_helpers import (VANGUARD_KPI, fetch_platform_findings, fetch_platform_findings_summary,                                     format_platform_breakdown, scope_accounts, vanguard_configured)
+from utils.vanguard_helpers import (_must_detail, _short_resource, VANGUARD_KPI, fetch_platform_findings, fetch_platform_findings_summary,                                     format_platform_breakdown, scope_accounts, vanguard_configured)
 
 
 PROJECT = "11111111-1111-4111-8111-111111111111"
@@ -139,6 +139,18 @@ class VanguardTest(unittest.TestCase):
         self.assertEqual(summary["total"], 1)
         self.assertEqual(list(summary["accounts"]), ["PROD"])
 
+    def test_musts_of_the_accounts_in_scope_are_listed_by_deadline(self):
+        def must(fid, message, resolve_until, **kw):
+            return finding(fid, classification={"severity": "must"}, message=message, resolve_until=resolve_until,
+                           category="compliance", remedy="Fix it.", **kw)
+        self.pages = [response({"findings": [
+            must("late", "Late", "2026-12-24T00:00:00Z"), must("early", "Early", "2026-12-20T00:00:00Z"),
+            finding("s", classification={"severity": "should"}),
+            must("pre", "Preview account", "2026-12-01T00:00:00Z", account="acc-pre")]})]
+        summary = fetch_platform_findings_summary()
+        self.assertEqual([m["title"] for m in summary["musts"]], ["Early", "Late"])
+        self.assertEqual(summary["musts"][0]["category"], "compliance")
+
     def test_severity_split_of_the_accounts_in_scope(self):
         self.pages = [response({"findings": [
             finding("a", classification={"severity": "must"}), finding("b", classification={"severity": "should"}),
@@ -146,7 +158,7 @@ class VanguardTest(unittest.TestCase):
             finding("d", classification={"severity": "could"}, evaluation="in-escalation"),
             finding("e", account="acc-pre", classification={"severity": "must"})]})]
         totals = vanguard_totals(fetch_platform_findings_summary())
-        self.assertEqual({k: v for k, v in totals.items() if k != "accounts"},
+        self.assertEqual({k: v for k, v in totals.items() if k not in ("accounts", "musts")},
                          {"total": 4, "severity": {"must": 1, "should": 2, "could": 1}, "overdue": 1, "in_escalation": 1})
         self.assertEqual(totals["accounts"], {"PROD": {"total": 4, "severity": {"must": 1, "should": 2, "could": 1},
                                                        "overdue": 1, "in_escalation": 1}})
@@ -192,6 +204,28 @@ class VanguardTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "No count was saved|HTTP 403"):
                     fetch_platform_findings()
                 self.assertEqual(self.findings_calls(), [])
+
+
+class MustFindingDetailTest(unittest.TestCase):
+    @staticmethod
+    def must(resource, message="Secret is encrypted with an AWS managed KMS key", **extra):
+        return {"id": "m1", "message": message, "category": "compliance", "remedy": "Use a customer managed key.",
+                "created": "2026-12-14T12:20:16Z", "resolve_until": "2026-12-24T12:20:16Z", "evaluation": "ok",
+                "classification": {"severity": "must", "urgency": "medium"},
+                "reference": {"resource": resource, "region": "eu-west-1", "account_guid": "acc-guid"}, **extra}
+
+    def test_resource_hides_account_ids_and_arn_prefixes(self):
+        self.assertEqual(_short_resource(self.must("arn:aws:secretsmanager:eu-west-1:205294340844:secret:my-secret-x1")),
+                         "my-secret-x1")
+        self.assertEqual(_short_resource(self.must("/aws/rds/instance/prod-db/postgresql")), "prod-db/postgresql")
+        self.assertEqual(_short_resource({}), "")
+
+    def test_detail_keeps_what_the_pdf_needs_and_only_that(self):
+        detail = _must_detail(self.must("/aws/rds/instance/prod-db/postgresql"), "PROD")
+        self.assertEqual((detail["account"], detail["category"], detail["resource"], detail["region"]),
+                         ("PROD", "compliance", "prod-db/postgresql", "eu-west-1"))
+        self.assertEqual((detail["created"], detail["resolve_until"]), ("2026-12-14", "2026-12-24"))
+        self.assertNotIn("account_guid", str(detail))
 
 
 class RenamedKpiTest(unittest.TestCase):

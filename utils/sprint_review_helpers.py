@@ -22,7 +22,7 @@ from utils.pdf_helpers import (
     split_bugs_and_topics, sort_items_by_label_priority, get_team_label, get_custom_label, sort_items_by_type_and_epic,
     draw_background_landscape, NumberedCanvas, build_demos_pdf_block, build_next_releases_pdf_block,
     format_status_with_emoji, build_custom_extra_table_pdf_block, get_arrow_drawing, get_jira_link_paragraph,
-    extract_numeric_version, build_vanguard_cards_pdf_block
+    extract_numeric_version, build_vanguard_cards_pdf_block, build_vanguard_musts_pdf_block
 )
 
 
@@ -527,6 +527,7 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
                     story.append(Spacer(1, 10))
                     story.append(SmartKeepTogether([Paragraph("Vanguard findings:", section_title_style),
                                                     Spacer(1, 10)] + vanguard_cards))
+                    story.extend(build_vanguard_musts_pdf_block(metrics.get("vanguard")))
                 story.append(Spacer(1, 12))
 
     # 3. Section 2: Outlook (Page Break isolation)

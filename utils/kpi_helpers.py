@@ -55,6 +55,7 @@ def vanguard_totals(summary):
         "severity": {sev: sum(a.get("severity", {}).get(sev, 0) for a in accounts) for sev in ("must", "should", "could")},
         "overdue": sum(a.get("overdue", 0) for a in accounts),
         "in_escalation": sum(a.get("in-escalation", 0) for a in accounts),
+        "musts": list(summary.get("musts") or []),
         # One entry per account in scope, in order: the Sprint Review PDF draws one card for each
         "accounts": {label: {
             "total": a.get("total", 0),

@@ -843,3 +843,61 @@ def build_vanguard_cards_pdf_block(vanguard, columns=2, gap=12):
         ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), gap),
     ]))
     return [grid]
+
+
+VANGUARD_MUST_LIMIT = 8
+
+
+def build_vanguard_musts_pdf_block(vanguard, limit=VANGUARD_MUST_LIMIT, now=None):
+    """Must findings listed under the account cards: title, where/when and the fix Vanguard recommends."""
+    from datetime import datetime, timezone
+    from xml.sax.saxutils import escape
+    musts = (vanguard or {}).get("musts") or []
+    if not musts:
+        return []
+    now = now or (vanguard or {}).get("captured_at") or datetime.now(timezone.utc)
+    base = getSampleStyleSheet()["Normal"]
+    heading = ParagraphStyle("VgMustHeading", parent=base, fontName="Helvetica-Bold", fontSize=10, leading=13,
+                             textColor=colors.HexColor("#B91C1C"), spaceBefore=4, spaceAfter=6)
+    title = ParagraphStyle("VgMustTitle", parent=base, fontName="Helvetica-Bold", fontSize=9.5, leading=12,
+                           textColor=colors.HexColor("#0F172A"))
+    meta = ParagraphStyle("VgMustMeta", parent=base, fontName="Helvetica", fontSize=7.5, leading=10,
+                          textColor=colors.HexColor("#64748B"))
+    body = ParagraphStyle("VgMustBody", parent=base, fontName="Helvetica", fontSize=8.5, leading=11.5,
+                          textColor=colors.HexColor("#334155"), spaceBefore=2)
+
+    def days_left(resolve_until):
+        try:
+            deadline = datetime.fromisoformat(resolve_until).replace(tzinfo=timezone.utc)
+        except ValueError:
+            return ""
+        days = (deadline.date() - now.date()).days
+        return f" ({days} days left)" if days >= 0 else f" ({-days} days overdue)"
+
+    flowables = [Paragraph(f"Must findings ({len(musts)})", heading)]
+    width = 2 * VANGUARD_CARD_WIDTH + 12 - 8
+    for item in musts[:limit]:
+        where = " · ".join(part for part in (item.get("account"), item.get("category"), item.get("resource"),
+                                              item.get("region")) if part)
+        dates = []
+        if item.get("created"):
+            dates.append(f"created {item['created']}")
+        if item.get("resolve_until"):
+            dates.append(f"resolve until {item['resolve_until']}{days_left(item['resolve_until'])}")
+        cell = [Paragraph(escape(item.get("title", "")), title),
+                Paragraph(escape(" — ".join(part for part in (where, "; ".join(dates)) if part)), meta)]
+        remedy = item.get("remedy", "")
+        if remedy:
+            cell.append(Paragraph("<b>How to fix:</b> " + escape(remedy[:420] + ("…" if len(remedy) > 420 else "")), body))
+        row = Table([["", cell]], colWidths=[4, width - 4])
+        row.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (0, 0), colors.HexColor("#EF4444")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (0, 0), 0), ("RIGHTPADDING", (0, 0), (0, 0), 0),
+            ("LEFTPADDING", (1, 0), (1, 0), 10), ("RIGHTPADDING", (1, 0), (1, 0), 4),
+            ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ]))
+        flowables.append(KeepTogether([row, Spacer(1, 4)]))
+    if len(musts) > limit:
+        flowables.append(Paragraph(f"+ {len(musts) - limit} more must findings in Vanguard.", meta))
+    return flowables
