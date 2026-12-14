@@ -31,15 +31,13 @@ class DefaultSelectionTests(unittest.TestCase):
                 patch.object(kh, "configured_quality_kpis", return_value=list(quality_kpis)):
             return kh.default_sprint_review_kpis()
 
-    def test_builtin_defaults_are_valid_catalog_entries(self):
-        defaults = self._defaults({}, [
-            "Security findings, platform", "Dependencies Findings", "Coverage %",
-            "Security Issues", "Code Smells",
-        ])
-        self.assertEqual(defaults, [
-            "Security findings, platform", "Dependencies Findings", "Coverage %",
-            "Security Issues", "Code Smells",
-        ])
+    def test_builtin_defaults_are_the_vanguard_kpis_of_every_account(self):
+        both = ["Open findings, Vanguard PROD", "Open findings, Vanguard PRELIVE"]
+        self.assertEqual(self._defaults({"VANGUARD_ACCOUNTS": "PROD,PRELIVE"}, both), both)
+
+    def test_builtin_defaults_follow_the_configured_accounts(self):
+        defaults = self._defaults({"VANGUARD_ACCOUNTS": "PROD"}, ["Open findings, Vanguard PROD"])
+        self.assertEqual(defaults, ["Open findings, Vanguard PROD"])
 
     def test_env_override_keeps_order_and_drops_unknown(self):
         defaults = self._defaults({"DEFAULT_INCLUDED_SPRINT_KPIS": " Releases , Unknown KPI,Delivery % "})
@@ -49,11 +47,9 @@ class DefaultSelectionTests(unittest.TestCase):
         self.assertEqual(self._defaults({"DEFAULT_INCLUDE_SPRINT_KPIS": "Releases"}), ["Releases"])
 
     def test_env_with_only_unknown_names_falls_back_to_builtin(self):
-        defaults = self._defaults(
-            {"DEFAULT_INCLUDED_SPRINT_KPIS": "nope, nada"},
-            ["Security findings, platform", "Dependencies Findings", "Coverage %", "Security Issues", "Code Smells"],
-        )
-        self.assertEqual(defaults[0], "Security findings, platform")
+        defaults = self._defaults({"DEFAULT_INCLUDED_SPRINT_KPIS": "nope, nada", "VANGUARD_ACCOUNTS": "PROD,PRELIVE"},
+                                  ["Open findings, Vanguard PROD", "Open findings, Vanguard PRELIVE"])
+        self.assertEqual(defaults[0], "Open findings, Vanguard PROD")
 
 
 class SummaryDfTests(unittest.TestCase):

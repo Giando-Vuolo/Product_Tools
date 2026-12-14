@@ -2,16 +2,16 @@ import pandas as pd
 import requests
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 import numpy as np
 from html.parser import HTMLParser
 
 import altair as alt
-from utils.sonar_helpers import SONAR_KPIS, sonar_configured
-from utils.sbom_helpers import SBOM_KPI, sbom_configured
-from utils.vanguard_helpers import VANGUARD_KPI, vanguard_configured
+from utils.sonar_helpers import SONAR_KPIS  # kept: Sonar columns may already exist in the Confluence KPI history
+from utils.vanguard_helpers import (KNOWN_ACCOUNT_LABELS, LEGACY_VANGUARD_KPIS, VANGUARD_KPI, vanguard_configured,
+                                    vanguard_kpi_label, vanguard_kpi_name, vanguard_kpis)
 
-QUALITY_KPIS = [*SONAR_KPIS.values(), SBOM_KPI, VANGUARD_KPI]
+QUALITY_KPIS = [*SONAR_KPIS.values(), *(vanguard_kpi_name(label) for label in KNOWN_ACCOUNT_LABELS)]
 
 # Item-count KPIs (number of tickets, not story points). Counts come from Jira's sprint report
 # (see fetch_exact_sprint_report), so they match Jira's sprint report and burndown chart.
@@ -38,10 +38,56 @@ BASE_KPI_HEADERS = [
 BASE_METRIC_KEYS = ["dates", "total_sp", "achieved_sp", "sprint_pct", "releases", "open_bugs", "crit_bugs", "resolved_bugs", "cycle_time"]
 
 
+def normalize_kpi_header(header):
+    """Current name of a KPI column header (tables published under an earlier KPI name keep working)."""
+    stripped = str(header).strip()
+    return VANGUARD_KPI if stripped in LEGACY_VANGUARD_KPIS else header
+
+
 def configured_quality_kpis():
-    return ((list(SONAR_KPIS.values()) if sonar_configured() else [])
-            + ([SBOM_KPI] if sbom_configured() else [])
-            + ([VANGUARD_KPI] if vanguard_configured() else []))
+    return vanguard_kpis() if vanguard_configured() else []
+
+
+def vanguard_totals(summary):
+    """Severity and deadline counts of all the accounts in scope (PROD by default) of a Vanguard summary."""
+    accounts = summary.get("accounts", {}).values()
+    return {
+        "total": summary.get("total", 0),
+        "severity": {sev: sum(a.get("severity", {}).get(sev, 0) for a in accounts) for sev in ("must", "should", "could")},
+        "overdue": sum(a.get("overdue", 0) for a in accounts),
+        "in_escalation": sum(a.get("in-escalation", 0) for a in accounts),
+        "musts": list(summary.get("musts") or []),
+        # One entry per account in scope, in order: the Sprint Review PDF draws one card for each
+        "accounts": {label: {
+            "total": a.get("total", 0),
+            "severity": {sev: a.get("severity", {}).get(sev, 0) for sev in ("must", "should", "could")},
+            "overdue": a.get("overdue", 0),
+            "in_escalation": a.get("in-escalation", 0),
+        } for label, a in summary.get("accounts", {}).items()},
+    }
+
+
+def vanguard_account_stats(vanguard, label):
+    """Totals of one account of the Vanguard metrics. Metrics calculated before the per-account split are PROD's."""
+    if not vanguard:
+        return None
+    if "accounts" in vanguard:
+        return vanguard["accounts"].get(label)
+    return vanguard if label == "PROD" else None
+
+
+def vanguard_detail_rows(vanguard):
+    """Extra rows of the Sprint KPI Summary that explain the Vanguard total: severity and deadlines.
+
+    Takes the totals of one account ({"severity", "overdue", "in_escalation"})."""
+    if not vanguard:
+        return []
+    sev = vanguard.get("severity", {})
+    rows = [
+        ("   Must / Should / Could", f"{sev.get('must', 0)} / {sev.get('should', 0)} / {sev.get('could', 0)}"),
+        ("   Overdue / In escalation", f"{vanguard.get('overdue', 0)} / {vanguard.get('in_escalation', 0)}"),
+    ]
+    return rows
 
 
 def without_jira_kpis(metrics):
@@ -90,13 +136,8 @@ def default_sprint_review_kpis():
                 parsed.append(name)
         if parsed:
             return parsed
-    default = [
-        VANGUARD_KPI,
-        SBOM_KPI,
-        "Coverage %",
-        "Security Issues",
-        "Code Smells",
-    ]
+    # The quality KPIs that are still sources (SonarQube and SBOM Inventory were dropped): one per Vanguard account
+    default = vanguard_kpis()
     return [name for name in default if name in catalog]
 
 
@@ -158,6 +199,10 @@ def sprint_kpi_summary_df(selected_kpis=None, metrics=None):
         elif name in quality_map:
             value = quality_map.get(name, "")
         rows.append({"KPI": name, "Value": value})
+        account = vanguard_kpi_label(name)
+        if account and value != "":
+            stats = vanguard_account_stats(metrics.get("vanguard"), account)
+            rows.extend({"KPI": label, "Value": detail} for label, detail in vanguard_detail_rows(stats))
     return pd.DataFrame(rows, columns=["KPI", "Value"])
 
 
@@ -206,7 +251,7 @@ def calculate_current_sprint_metrics(server, token, auth_type, email, sprint_que
     """Calculate one sprint's KPIs (Jira + enabled quality sources) without the Sprint KPIs page.
 
     Returns (metrics, error, warnings): metrics is None when the sprint could not be calculated.
-    quality_sources is a collection of "sonar", "sbom" and "vanguard".
+    quality_sources is a collection with "vanguard" (SonarQube and SBOM Inventory are no longer KPI sources).
     """
     sprint_query = str(sprint_query or "").strip()
     if not sprint_query:
@@ -227,23 +272,13 @@ def calculate_current_sprint_metrics(server, token, auth_type, email, sprint_que
         warnings.append(f"Committed/Added/Delivered: {res['scope_error']}")
     quality = {}
     sources = set(quality_sources or ())
-    if "sonar" in sources:
-        from utils.sonar_helpers import fetch_sonar_kpis, format_kpi_value
-        try:
-            sonar = fetch_sonar_kpis(res.get("sprint_end"))
-            quality.update({name: format_kpi_value(name, sonar.get(name)) for name in SONAR_KPIS.values()})
-        except Exception as e:
-            warnings.append(f"SonarQube: {e}")
-    if "sbom" in sources:
-        from utils.sbom_helpers import fetch_dependency_findings_by_severity
-        try:
-            quality[SBOM_KPI] = str(sum(fetch_dependency_findings_by_severity().values()))
-        except Exception as e:
-            warnings.append(f"SBOM Inventory: {e}")
     if "vanguard" in sources:
         from utils.vanguard_helpers import fetch_platform_findings_summary
         try:
-            quality[VANGUARD_KPI] = str(fetch_platform_findings_summary()["total"])
+            summary = fetch_platform_findings_summary()
+            metrics["vanguard"] = {**vanguard_totals(summary), "captured_at": datetime.now(timezone.utc)}
+            quality.update({vanguard_kpi_name(label): str(stats["total"])
+                            for label, stats in metrics["vanguard"]["accounts"].items()})
         except Exception as e:
             warnings.append(f"Vanguard: {e}")
     metrics["quality"] = quality
@@ -1112,7 +1147,7 @@ def parse_confluence_html_table(html_body):
         parser.feed(html_body)
         if not parser.rows or len(parser.rows) < 2:
             return None
-        headers = parser.rows[0]
+        headers = [normalize_kpi_header(h) for h in parser.rows[0]]
         data_rows = parser.rows[1:]
         # Pad rows written before the item-count or quality columns existed; drop any other length mismatch for safety
         valid_rows = [r + [""] * (len(headers) - len(r)) for r in data_rows if len(r) <= len(headers) and all(h in APPENDABLE_KPIS for h in headers[len(r):])]
@@ -1183,12 +1218,12 @@ def publish_kpis_to_confluence(server_url, auth_type, token, email, space_key, p
 
     display_sprint = sprint_name if sprint_name else sprint_val
 
-    # Item-count columns and quality columns (SonarQube, SBOM Inventory, Vanguard) go at the end of the table. Each one is
+    # Item-count columns and quality columns (SonarQube, Vanguard) go at the end of the table. Each one is
     # appended to an existing table the first time it is available, and kept (empty if the source is unavailable) once there.
     current_body = results[0]["body"]["storage"]["value"] if results else ""
     header_parser = TableParser()
     header_parser.feed(current_body)
-    existing_headers = header_parser.rows[0] if header_parser.rows else []
+    existing_headers = [normalize_kpi_header(h) for h in header_parser.rows[0]] if header_parser.rows else []
     # quality_kpis: the quality columns this publish may add (default: every configured source)
     new_quality = configured_quality_kpis() if quality_kpis is None else list(quality_kpis)
     added_columns = [name for name in ITEM_KPIS + new_quality if name not in existing_headers]
@@ -1314,7 +1349,7 @@ def publish_kpis_to_confluence(server_url, auth_type, token, email, space_key, p
     """
 
     quality_image_markup = """
-    <p><strong>Code Quality Evolution (SonarQube, SBOM Inventory, Vanguard)</strong></p>
+    <p><strong>Vanguard Findings Evolution (PROD)</strong></p>
     <ac:image ac:original-height="250" ac:original-width="560">
         <ri:attachment ri:filename="code_quality_chart.png" />
     </ac:image>

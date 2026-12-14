@@ -16,8 +16,6 @@ from utils.sprint_review_jira import fetch_sprint_review_dataset, selected_issue
 from utils.kpi_helpers import (
     default_sprint_review_kpis, SPRINT_REVIEW_KPI_OPTIONS, sprint_kpi_summary_df, calculate_current_sprint_metrics,
 )
-from utils.sonar_helpers import sonar_configured
-from utils.sbom_helpers import sbom_configured
 from utils.vanguard_helpers import vanguard_configured
 from utils.stepper import render_stepper
 import requests
@@ -102,7 +100,7 @@ def loaded_rows(df):
     return 0 if df is None else len(df)
 
 
-_KPI_SOURCE_CONFIGURED = {"jira": lambda: True, "sonar": sonar_configured, "sbom": sbom_configured, "vanguard": vanguard_configured}
+_KPI_SOURCE_CONFIGURED = {"jira": lambda: True, "vanguard": vanguard_configured}
 
 
 def kpi_source_enabled(key):
@@ -1203,7 +1201,7 @@ if st.session_state.active_tab == "🔌 Ingestion":
                 kpi_sprint,
                 selected_types,
                 jira_enabled=kpi_source_enabled("jira"),
-                quality_sources=[key for key in ("sonar", "sbom", "vanguard") if kpi_source_enabled(key)],
+                quality_sources=[key for key in ("vanguard",) if kpi_source_enabled(key)],
             )
         if kpi_error:
             st.error(f"❌ Could not calculate the sprint KPIs: {kpi_error}")

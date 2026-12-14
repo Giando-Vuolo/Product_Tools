@@ -2,10 +2,11 @@ import os
 import unittest
 from unittest.mock import Mock, patch
 
+
 import requests
 
-from utils.vanguard_helpers import (fetch_platform_findings, fetch_platform_findings_summary, format_platform_breakdown,
-                                    vanguard_configured)
+from utils.kpi_helpers import normalize_kpi_header, parse_confluence_html_table, sprint_kpi_summary_df, vanguard_totals
+from utils.vanguard_helpers import (_must_detail, _short_resource, VANGUARD_KPI, fetch_platform_findings, fetch_platform_findings_summary,                                     format_platform_breakdown, scope_accounts, vanguard_configured)
 
 
 PROJECT = "11111111-1111-4111-8111-111111111111"
@@ -130,6 +131,48 @@ class VanguardTest(unittest.TestCase):
         self.auth.assert_not_called()
         self.read.assert_not_called()
 
+    def test_default_scope_is_production_and_preproduction(self):
+        with patch.dict(os.environ, {"VANGUARD_ACCOUNTS": ""}):
+            self.assertEqual(scope_accounts(), ["PROD", "PRELIVE"])
+            self.pages = [response({"findings": [finding("a"), finding("b", account="acc-pre"),
+                                                 finding("c", account="acc-other")]})]
+            summary = fetch_platform_findings_summary()
+        self.assertEqual(summary["total"], 2)
+        self.assertEqual(list(summary["accounts"]), ["PROD", "PRELIVE"])
+
+    @patch.dict(os.environ, {"VANGUARD_ACCOUNTS": "PROD"})
+    def test_scope_can_be_narrowed_to_production(self):
+        self.pages = [response({"findings": [finding("a"), finding("b", account="acc-pre")]})]
+        summary = fetch_platform_findings_summary()
+        self.assertEqual((summary["total"], list(summary["accounts"])), (1, ["PROD"]))
+
+    @patch.dict(os.environ, {"VANGUARD_ACCOUNTS": "PROD"})
+    def test_musts_of_the_accounts_in_scope_are_listed_by_deadline(self):
+        def must(fid, message, resolve_until, **kw):
+            return finding(fid, classification={"severity": "must"}, message=message, resolve_until=resolve_until,
+                           category="compliance", remedy="Fix it.", **kw)
+        self.pages = [response({"findings": [
+            must("late", "Late", "2026-12-24T00:00:00Z"), must("early", "Early", "2026-12-20T00:00:00Z"),
+            finding("s", classification={"severity": "should"}),
+            must("pre", "Preview account", "2026-12-01T00:00:00Z", account="acc-pre")]})]
+        summary = fetch_platform_findings_summary()
+        self.assertEqual([m["title"] for m in summary["musts"]], ["Early", "Late"])
+        self.assertEqual(summary["musts"][0]["category"], "compliance")
+
+    @patch.dict(os.environ, {"VANGUARD_ACCOUNTS": "PROD"})
+    def test_severity_split_of_the_accounts_in_scope(self):
+        self.pages = [response({"findings": [
+            finding("a", classification={"severity": "must"}), finding("b", classification={"severity": "should"}),
+            finding("c", classification={"severity": "should"}, evaluation="overdue"),
+            finding("d", classification={"severity": "could"}, evaluation="in-escalation"),
+            finding("e", account="acc-pre", classification={"severity": "must"})]})]
+        totals = vanguard_totals(fetch_platform_findings_summary())
+        self.assertEqual({k: v for k, v in totals.items() if k not in ("accounts", "musts")},
+                         {"total": 4, "severity": {"must": 1, "should": 2, "could": 1}, "overdue": 1, "in_escalation": 1})
+        self.assertEqual(totals["accounts"], {"PROD": {"total": 4, "severity": {"must": 1, "should": 2, "could": 1},
+                                                       "overdue": 1, "in_escalation": 1}})
+
+    @patch.dict(os.environ, {"VANGUARD_ACCOUNTS": "PROD,PRELIVE"})
     def test_only_pro_and_prelive_findings_counted_per_account(self):
         must = {"classification": {"severity": "must", "urgency": "critical"}}
         self.pages = [
@@ -142,7 +185,8 @@ class VanguardTest(unittest.TestCase):
         ]
         summary = fetch_platform_findings_summary()
         self.assertEqual(summary["total"], 4)
-        self.assertEqual(summary["accounts"], {
+        self.assertEqual({k: {c: v for c, v in counts.items() if c != "severity"}
+                          for k, counts in summary["accounts"].items()}, {
             "PROD": {"total": 3, "must": 2, "overdue": 1, "in-escalation": 1},
             "PRELIVE": {"total": 1, "must": 1, "overdue": 0, "in-escalation": 1},
         })
@@ -155,6 +199,7 @@ class VanguardTest(unittest.TestCase):
         with patch.dict(os.environ, {"VANGUARD_ACCOUNTS": "dev"}):
             self.assertEqual(fetch_platform_findings_summary()["accounts"]["dev"]["total"], 1)
 
+    @patch.dict(os.environ, {"VANGUARD_ACCOUNTS": "PROD,PRELIVE"})
     def test_label_must_be_a_whole_word_of_the_account_name(self):
         self.project = response({"accounts": [{"id": "acc-x", "name": "PROJECT-PRELIVE-2"}]})
         self.pages = [response({"findings": [finding("a", account="acc-x")]})]
@@ -168,6 +213,89 @@ class VanguardTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "No count was saved|HTTP 403"):
                     fetch_platform_findings()
                 self.assertEqual(self.findings_calls(), [])
+
+    def test_each_account_has_its_own_kpi_total_and_musts(self):
+        from utils.kpi_helpers import vanguard_account_stats
+        self.pages = [response({"findings": [
+            finding("a", classification={"severity": "should"}),
+            finding("b", account="acc-pre", classification={"severity": "must"}, message="Pre must", remedy="Fix"),
+            finding("c", account="acc-pre", classification={"severity": "could"}, evaluation="overdue")]})]
+        totals = vanguard_totals(fetch_platform_findings_summary())
+        self.assertEqual(vanguard_account_stats(totals, "PROD")["total"], 1)
+        pre = vanguard_account_stats(totals, "PRELIVE")
+        self.assertEqual((pre["total"], pre["severity"], pre["overdue"]), (2, {"must": 1, "should": 0, "could": 1}, 1))
+        self.assertEqual([(m["account"], m["title"]) for m in totals["musts"]], [("PRELIVE", "Pre must")])
+
+    def test_kpi_names_follow_the_configured_accounts(self):
+        from utils.vanguard_helpers import vanguard_kpi_label, vanguard_kpis
+        with patch.dict(os.environ, {"VANGUARD_ACCOUNTS": "PROD,PRELIVE"}):
+            self.assertEqual(vanguard_kpis(), ["Open findings, Vanguard PROD", "Open findings, Vanguard PRELIVE"])
+        with patch.dict(os.environ, {"VANGUARD_ACCOUNTS": "QS"}):
+            self.assertEqual(vanguard_kpis(), ["Open findings, Vanguard QS"])
+        self.assertEqual(vanguard_kpi_label("Open findings, Vanguard PRELIVE"), "PRELIVE")
+        self.assertIsNone(vanguard_kpi_label("Committed"))
+
+    def test_summary_rows_of_each_account_use_its_own_numbers(self):
+        metrics = {"quality": {"Open findings, Vanguard PROD": "63", "Open findings, Vanguard PRELIVE": "9"},
+                   "vanguard": {"accounts": {
+                       "PROD": {"total": 63, "severity": {"must": 0, "should": 62, "could": 1}, "overdue": 0, "in_escalation": 0},
+                       "PRELIVE": {"total": 9, "severity": {"must": 2, "should": 5, "could": 2}, "overdue": 1, "in_escalation": 3}}}}
+        df = sprint_kpi_summary_df(["Open findings, Vanguard PROD", "Open findings, Vanguard PRELIVE"], metrics)
+        self.assertEqual(df["Value"].tolist(), ["63", "0 / 62 / 1", "0 / 0", "9", "2 / 5 / 2", "1 / 3"])
+
+    def test_all_vanguard_columns_exist_for_the_history_even_if_not_reported_now(self):
+        from utils.kpi_helpers import QUALITY_KPIS
+        self.assertIn("Open findings, Vanguard PRELIVE", QUALITY_KPIS)
+
+
+class MustFindingDetailTest(unittest.TestCase):
+    @staticmethod
+    def must(resource, message="Secret is encrypted with an AWS managed KMS key", **extra):
+        return {"id": "m1", "message": message, "category": "compliance", "remedy": "Use a customer managed key.",
+                "created": "2026-12-14T12:20:16Z", "resolve_until": "2026-12-24T12:20:16Z", "evaluation": "ok",
+                "classification": {"severity": "must", "urgency": "medium"},
+                "reference": {"resource": resource, "region": "eu-west-1", "account_guid": "acc-guid"}, **extra}
+
+    def test_resource_hides_account_ids_and_arn_prefixes(self):
+        self.assertEqual(_short_resource(self.must("arn:aws:secretsmanager:eu-west-1:205294340844:secret:my-secret-x1")),
+                         "my-secret-x1")
+        self.assertEqual(_short_resource(self.must("/aws/rds/instance/prod-db/postgresql")), "prod-db/postgresql")
+        self.assertEqual(_short_resource({}), "")
+
+    def test_detail_keeps_what_the_pdf_needs_and_only_that(self):
+        detail = _must_detail(self.must("/aws/rds/instance/prod-db/postgresql"), "PROD")
+        self.assertEqual((detail["account"], detail["category"], detail["resource"], detail["region"]),
+                         ("PROD", "compliance", "prod-db/postgresql", "eu-west-1"))
+        self.assertEqual((detail["created"], detail["resolve_until"]), ("2026-12-14", "2026-12-24"))
+        self.assertNotIn("account_guid", str(detail))
+
+
+class RenamedKpiTest(unittest.TestCase):
+    def test_new_name_states_source_and_environment(self):
+        self.assertEqual(VANGUARD_KPI, "Open findings, Vanguard PROD")
+
+    def test_legacy_header_maps_to_the_current_name(self):
+        self.assertEqual(normalize_kpi_header(" Security findings, platform "), VANGUARD_KPI)
+        self.assertEqual(normalize_kpi_header("Delivery %"), "Delivery %")
+
+    def test_confluence_history_published_with_the_legacy_name_keeps_its_column(self):
+        html = ("<table><tbody><tr><th>Sprint</th><th>Security findings, platform</th></tr>"
+                "<tr><td>Sprint 150</td><td>70</td></tr></tbody></table>")
+        df = parse_confluence_html_table(html)
+        self.assertEqual(list(df.columns), ["Sprint", VANGUARD_KPI])
+        self.assertEqual(df[VANGUARD_KPI].iloc[0], "70")
+
+
+class VanguardSummaryRowsTest(unittest.TestCase):
+    def test_pdf_summary_explains_the_total(self):
+        metrics = {"quality": {VANGUARD_KPI: "65"}, "vanguard": {
+            "total": 65, "severity": {"must": 2, "should": 62, "could": 1}, "overdue": 0, "in_escalation": 0}}
+        df = sprint_kpi_summary_df([VANGUARD_KPI], metrics)
+        self.assertEqual(list(df["Value"]), ["65", "2 / 62 / 1", "0 / 0"])
+
+    def test_no_detail_rows_without_a_vanguard_value(self):
+        df = sprint_kpi_summary_df([VANGUARD_KPI], {"quality": {}})
+        self.assertEqual(len(df), 1)
 
 
 if __name__ == "__main__":

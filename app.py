@@ -9,7 +9,6 @@ from concurrent.futures import ThreadPoolExecutor
 from dotenv import load_dotenv
 from utils.tunnel import start_tunnel, get_tunnel_url, get_tunnel_error, set_tunnel_url
 from utils.ai_helpers import get_ollama_models
-from utils.sonar_helpers import check_sonar_connection
 from utils.sbom_helpers import check_sbom_connection
 from utils.vanguard_helpers import check_vanguard_connection
 from utils.access import is_remote_request, check_access_password
@@ -85,9 +84,6 @@ def save_credentials_to_env():
     kv["RELEASE_NAME_TEMPLATE"] = st.session_state.release_name_template
     kv["RELEASE_CALENDAR_ID"] = st.session_state.release_calendar_id
     kv["OLLAMA_URL"] = st.session_state.ollama_url
-    kv["SONAR_SERVER"] = st.session_state.sonar_server
-    kv["SONAR_TOKEN"] = st.session_state.sonar_token
-    kv["SONAR_COMPONENT"] = st.session_state.sonar_component
     kv["SBOM_SERVER"] = st.session_state.sbom_server
     kv["SBOM_API_KEY"] = st.session_state.sbom_api_key
     kv["SBOM_API_SECRET"] = st.session_state.sbom_api_secret
@@ -141,12 +137,6 @@ if "ollama_url" not in st.session_state:
 if "ollama_models" not in st.session_state:
     st.session_state.ollama_models = []
 
-if "sonar_server" not in st.session_state:
-    st.session_state.sonar_server = os.getenv("SONAR_SERVER", "https://sonar.your-company.com")
-if "sonar_token" not in st.session_state:
-    st.session_state.sonar_token = os.getenv("SONAR_TOKEN", "")
-if "sonar_component" not in st.session_state:
-    st.session_state.sonar_component = os.getenv("SONAR_COMPONENT", "")
 
 if "sbom_server" not in st.session_state:
     st.session_state.sbom_server = os.getenv("SBOM_SERVER", "https://sbom.your-company.com")
@@ -167,13 +157,12 @@ if "vanguard_client_secret" not in st.session_state:
     st.session_state.vanguard_client_secret = os.getenv("VANGUARD_CLIENT_SECRET", "")
 
 QUALITY_INTEGRATIONS = (
-    ("sonar", "SonarQube", check_sonar_connection),
     ("sbom", "SBOM", check_sbom_connection),
     ("vanguard", "Vanguard", check_vanguard_connection),
 )
 
 def check_quality_integrations(args_by_key, skip_unconfigured=False):
-    """Tests SonarQube, SBOM and Vanguard, stores each status in session state and returns (label, status, msg)."""
+    """Tests SBOM and Vanguard, stores each status in session state and returns (label, status, msg)."""
     results = []
     for key, label, check in QUALITY_INTEGRATIONS:
         args = args_by_key[key]
@@ -189,7 +178,6 @@ def check_quality_integrations(args_by_key, skip_unconfigured=False):
 
 def quality_integration_args():
     return {
-        "sonar": (st.session_state.sonar_server, st.session_state.sonar_token, st.session_state.sonar_component),
         "sbom": (st.session_state.sbom_server, st.session_state.sbom_api_key, st.session_state.sbom_api_secret,
                  st.session_state.sbom_namespace_id, st.session_state.sbom_app_id),
         "vanguard": (st.session_state.vanguard_project_id, st.session_state.vanguard_client_id,
@@ -250,7 +238,7 @@ if "jira_connection_status" not in st.session_state:
         st.session_state.api_connection_status = "Failed"
         st.session_state.api_connection_msg = "Offline"
 
-    # Test SonarQube, SBOM and Vanguard (only those fully configured)
+    # Test SBOM and Vanguard (only those fully configured)
     check_quality_integrations(quality_integration_args(), skip_unconfigured=True)
 
 # 1. Define the page objects first so they are globally accessible
@@ -594,7 +582,7 @@ def show_home():
 def show_configuration():
     _inject_hub_styles()
     st.subheader("🔌 Centralized Integrations")
-    st.write("Configure connection configurations for Jira, Confluence, Ollama, SonarQube, SBOM and Vanguard below.")
+    st.write("Configure connection configurations for Jira, Confluence, Ollama, SBOM and Vanguard below.")
 
     # Display current status in nice columns
     stat_col1, stat_col2, stat_col3, stat_col4 = st.columns(4)
@@ -719,15 +707,6 @@ def show_configuration():
     st.markdown("---")
     st.markdown("##### 📡 Quality & Security Integrations (KPIs)")
 
-    st.markdown("**SonarQube**")
-    sq_col1, sq_col2, sq_col3 = st.columns(3)
-    with sq_col1:
-        sonar_server_in = st.text_input("SonarQube Server:", value=st.session_state.sonar_server, key="central_sonar_server")
-    with sq_col2:
-        sonar_token_in = _secret_input("SonarQube Token:", "sonar_token", "central_sonar_token")
-    with sq_col3:
-        sonar_comp_in = st.text_input("SonarQube Component:", value=st.session_state.sonar_component, key="central_sonar_component")
-
     st.markdown("**SBOM Inventory**")
     sb_col1, sb_col2, sb_col3 = st.columns(3)
     with sb_col1:
@@ -759,9 +738,6 @@ def show_configuration():
         st.session_state.release_name_template != rname_in or
         st.session_state.release_calendar_id != ccal_in or
         st.session_state.ollama_url != ourl_in or
-        st.session_state.sonar_server != sonar_server_in or
-        st.session_state.sonar_token != sonar_token_in or
-        st.session_state.sonar_component != sonar_comp_in or
         st.session_state.sbom_server != sbom_server_in or
         st.session_state.sbom_api_key != sbom_api_key_in or
         st.session_state.sbom_api_secret != sbom_api_secret_in or
@@ -783,9 +759,6 @@ def show_configuration():
         st.session_state.release_name_template = rname_in
         st.session_state.release_calendar_id = ccal_in
         st.session_state.ollama_url = ourl_in
-        st.session_state.sonar_server = sonar_server_in
-        st.session_state.sonar_token = sonar_token_in
-        st.session_state.sonar_component = sonar_comp_in
         st.session_state.sbom_server = sbom_server_in
         st.session_state.sbom_api_key = sbom_api_key_in
         st.session_state.sbom_api_secret = sbom_api_secret_in
@@ -867,8 +840,8 @@ def show_configuration():
                 st.session_state.api_connection_msg = "Offline"
                 st.error(f"❌ **Local API Connection Failed**: Could not connect to {LOCAL_API_URL}.")
 
-        # 5-7. Test SonarQube, SBOM and Vanguard Connections
-        with st.spinner("Testing SonarQube, SBOM and Vanguard Connections..."):
+        # 5-6. Test SBOM and Vanguard Connections
+        with st.spinner("Testing SBOM and Vanguard Connections..."):
             quality_results = check_quality_integrations(quality_integration_args())
         for label, q_status, q_msg in quality_results:
             if q_status == "Success":
@@ -1048,16 +1021,12 @@ def _quality_configured(key):
 _JIRA = ("Jira", "jira", lambda: bool(_ss("jira_server")), lambda: ("Server", _ss("jira_server")))
 _CONFLUENCE = ("Confluence", "conf", lambda: bool(_ss("conf_server")), lambda: ("Server", _ss("conf_server")))
 _OLLAMA = ("Ollama", "ollama", lambda: bool(_ss("ollama_url")), lambda: ("Server", _ss("ollama_url")))
-_SONAR = ("SonarQube", "sonar", _quality_configured("sonar"),
-          lambda: ("Project", f"{_ss('sonar_component')} on {_ss('sonar_server')}"))
-_SBOM = ("SBOM", "sbom", _quality_configured("sbom"),
-         lambda: ("Application", f"{_ss('sbom_app_id')} on {_ss('sbom_server')}"))
 _VANGUARD = ("Vanguard", "vanguard", _quality_configured("vanguard"), lambda: ("Project", _ss("vanguard_project_id")))
 PAGE_CONNECTIONS = {
     progress_page.url_path: [_JIRA],
     planner_page.url_path: [_JIRA],
     sprint_review_page.url_path: [_JIRA, _CONFLUENCE],
-    sprint_kpis_page.url_path: [_JIRA, _CONFLUENCE, _SONAR, _SBOM, _VANGUARD],
+    sprint_kpis_page.url_path: [_JIRA, _CONFLUENCE, _VANGUARD],
     release_notes_page.url_path: [_JIRA, _CONFLUENCE],
     ai_creator_page.url_path: [_JIRA, _OLLAMA],
     ai_agent_page.url_path: [_OLLAMA],

@@ -5,18 +5,44 @@ from uuid import UUID
 import requests
 
 
-VANGUARD_KPI = "Security findings, platform"
+VANGUARD_KPI_PREFIX = "Open findings, Vanguard "
 
-# Accounts in scope by default: findings of other accounts of the project are not counted
+
+def vanguard_kpi_name(label):
+    """KPI of one Vanguard account, e.g. "Open findings, Vanguard PRELIVE"."""
+    return f"{VANGUARD_KPI_PREFIX}{label}"
+
+
+def vanguard_kpi_label(kpi_name):
+    """Account label of a Vanguard KPI name, or None when the KPI is not a Vanguard one."""
+    name = str(kpi_name).strip()
+    return name[len(VANGUARD_KPI_PREFIX):] if name.startswith(VANGUARD_KPI_PREFIX) else None
+
+
+VANGUARD_KPI = vanguard_kpi_name("PROD")
+# Accounts whose KPI columns may exist in the Confluence history; VANGUARD_ACCOUNTS decides which ones are reported
+KNOWN_ACCOUNT_LABELS = ("PROD", "PRELIVE")
+# Name used before Vanguard's findings were renamed: Confluence KPI tables published with it keep working
+LEGACY_VANGUARD_KPIS = ("Security findings, platform",)
+
+# Accounts in scope by default: findings of other accounts of the project are not counted.
+# Production and Pre-production are reported, each with its own KPI; VANGUARD_ACCOUNTS can narrow or widen it.
 DEFAULT_ACCOUNTS = "PROD,PRELIVE"
 # Per-account counts shown on the dashboard
 ACCOUNT_COUNTS = ("must", "overdue", "in-escalation")
+# Severities of Vanguard's classification, most severe first
+SEVERITIES = ("must", "should", "could")
 
 
 def scope_accounts():
     """Account labels in scope (VANGUARD_ACCOUNTS, comma separated), e.g. ["PROD", "PRELIVE"]."""
     raw = os.getenv("VANGUARD_ACCOUNTS", "").strip() or DEFAULT_ACCOUNTS
     return [label.strip() for label in raw.split(",") if label.strip()]
+
+
+def vanguard_kpis():
+    """One KPI name per account in scope, in the order of VANGUARD_ACCOUNTS."""
+    return [vanguard_kpi_name(label) for label in scope_accounts()]
 
 
 def _scope_label(account_name, labels):
@@ -40,6 +66,47 @@ def _counts_of(finding):
     severity, evaluation = classification.get("severity"), finding.get("evaluation")
     return {"must": str(severity).lower() == "must", "overdue": str(evaluation).lower() == "overdue",
             "in-escalation": str(evaluation).lower() == "in-escalation"}
+
+
+def _severity_of(finding):
+    classification = finding.get("classification") if isinstance(finding.get("classification"), dict) else {}
+    severity = str(classification.get("severity") or "").lower()
+    return severity if severity in SEVERITIES else "other"
+
+
+def _short_resource(finding):
+    """Resource a finding is about, without account ids or ARN prefixes (it ends up in a shared PDF)."""
+    reference = finding.get("reference") if isinstance(finding.get("reference"), dict) else {}
+    resource = str(reference.get("resource") or "").strip()
+    if not resource:
+        return ""
+    if resource.startswith("arn:"):
+        return resource.rsplit(":", 1)[-1].rsplit("/", 1)[-1]
+    parts = [part for part in resource.split("/") if part]
+    return "/".join(parts[-2:])  # e.g. /aws/rds/instance/prod-db/postgresql -> prod-db/postgresql
+
+
+def _day(value):
+    return str(value or "")[:10]
+
+
+def _must_detail(finding, label):
+    """What the Sprint Review PDF shows for a Must finding: what failed, where, deadline and how to fix it."""
+    reference = finding.get("reference") if isinstance(finding.get("reference"), dict) else {}
+    classification = finding.get("classification") if isinstance(finding.get("classification"), dict) else {}
+    return {
+        "id": finding["id"],
+        "account": label,
+        "title": str(finding.get("message") or reference.get("finding_type") or "Finding").strip(),
+        "category": str(finding.get("category") or "").strip(),
+        "resource": _short_resource(finding),
+        "region": str(reference.get("region") or "").strip(),
+        "created": _day(finding.get("created")),
+        "resolve_until": _day(finding.get("resolve_until")),
+        "evaluation": str(finding.get("evaluation") or "").strip(),
+        "urgency": str(classification.get("urgency") or "").strip(),
+        "remedy": str(finding.get("remedy") or "").strip(),
+    }
 
 
 def _auth_url():
@@ -157,7 +224,7 @@ def fetch_platform_findings_summary():
                              f"(accounts: {', '.join(sorted(names.values())) or 'none'}). No count was saved.")
 
         params = {"state": "open", "preview": "false", "page_size": 100}
-        findings_in_scope, cursors = {}, set()
+        findings_in_scope, cursors, musts = {}, set(), []
         # A safety ceiling fails explicitly rather than returning a partial KPI.
         for _ in range(1000):
             payload = _read_json(requests.get(
@@ -174,16 +241,24 @@ def fetch_platform_findings_summary():
                     raise ValueError("Vanguard returned an invalid open finding.")
                 label = scope.get(_account_of(finding))
                 if label:
-                    findings_in_scope[finding["id"]] = (label, _counts_of(finding))
+                    findings_in_scope[finding["id"]] = (label, _counts_of(finding), _severity_of(finding),
+                                                        str(finding.get("created") or ""))
+                    if _severity_of(finding) == "must":
+                        musts.append(_must_detail(finding, label))
 
             last_key = payload.get("last_key")
             if last_key is None or last_key == "":
-                accounts = {label: {"total": 0, **{c: 0 for c in ACCOUNT_COUNTS}} for label in labels}
-                for label, counts in findings_in_scope.values():
+                accounts = {label: {"total": 0, **{c: 0 for c in ACCOUNT_COUNTS},
+                                    "severity": {sev: 0 for sev in (*SEVERITIES, "other")}} for label in labels}
+                for label, counts, severity, _created in findings_in_scope.values():
                     accounts[label]["total"] += 1
+                    accounts[label]["severity"][severity] += 1
                     for c in ACCOUNT_COUNTS:
                         accounts[label][c] += counts[c]
-                return {"total": len(findings_in_scope), "accounts": accounts}
+                # "findings": id -> creation timestamp, used for the new/closed comparison between sprints
+                musts.sort(key=lambda m: (m["resolve_until"] or "9999", m["title"]))
+                return {"total": len(findings_in_scope), "accounts": accounts, "musts": musts,
+                        "findings": {fid: created for fid, (_l, _c, _s, created) in findings_in_scope.items()}}
             if not isinstance(last_key, str) or last_key in cursors:
                 raise ValueError("Vanguard pagination did not complete. No count was saved.")
             cursors.add(last_key)
