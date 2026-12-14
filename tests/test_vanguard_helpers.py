@@ -131,14 +131,22 @@ class VanguardTest(unittest.TestCase):
         self.auth.assert_not_called()
         self.read.assert_not_called()
 
-    def test_default_scope_is_production_only(self):
+    def test_default_scope_is_production_and_preproduction(self):
         with patch.dict(os.environ, {"VANGUARD_ACCOUNTS": ""}):
-            self.assertEqual(scope_accounts(), ["PROD"])
-            self.pages = [response({"findings": [finding("a"), finding("b", account="acc-pre")]})]
+            self.assertEqual(scope_accounts(), ["PROD", "PRELIVE"])
+            self.pages = [response({"findings": [finding("a"), finding("b", account="acc-pre"),
+                                                 finding("c", account="acc-other")]})]
             summary = fetch_platform_findings_summary()
-        self.assertEqual(summary["total"], 1)
-        self.assertEqual(list(summary["accounts"]), ["PROD"])
+        self.assertEqual(summary["total"], 2)
+        self.assertEqual(list(summary["accounts"]), ["PROD", "PRELIVE"])
 
+    @patch.dict(os.environ, {"VANGUARD_ACCOUNTS": "PROD"})
+    def test_scope_can_be_narrowed_to_production(self):
+        self.pages = [response({"findings": [finding("a"), finding("b", account="acc-pre")]})]
+        summary = fetch_platform_findings_summary()
+        self.assertEqual((summary["total"], list(summary["accounts"])), (1, ["PROD"]))
+
+    @patch.dict(os.environ, {"VANGUARD_ACCOUNTS": "PROD"})
     def test_musts_of_the_accounts_in_scope_are_listed_by_deadline(self):
         def must(fid, message, resolve_until, **kw):
             return finding(fid, classification={"severity": "must"}, message=message, resolve_until=resolve_until,
@@ -151,6 +159,7 @@ class VanguardTest(unittest.TestCase):
         self.assertEqual([m["title"] for m in summary["musts"]], ["Early", "Late"])
         self.assertEqual(summary["musts"][0]["category"], "compliance")
 
+    @patch.dict(os.environ, {"VANGUARD_ACCOUNTS": "PROD"})
     def test_severity_split_of_the_accounts_in_scope(self):
         self.pages = [response({"findings": [
             finding("a", classification={"severity": "must"}), finding("b", classification={"severity": "should"}),
@@ -204,6 +213,39 @@ class VanguardTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "No count was saved|HTTP 403"):
                     fetch_platform_findings()
                 self.assertEqual(self.findings_calls(), [])
+
+    def test_each_account_has_its_own_kpi_total_and_musts(self):
+        from utils.kpi_helpers import vanguard_account_stats
+        self.pages = [response({"findings": [
+            finding("a", classification={"severity": "should"}),
+            finding("b", account="acc-pre", classification={"severity": "must"}, message="Pre must", remedy="Fix"),
+            finding("c", account="acc-pre", classification={"severity": "could"}, evaluation="overdue")]})]
+        totals = vanguard_totals(fetch_platform_findings_summary())
+        self.assertEqual(vanguard_account_stats(totals, "PROD")["total"], 1)
+        pre = vanguard_account_stats(totals, "PRELIVE")
+        self.assertEqual((pre["total"], pre["severity"], pre["overdue"]), (2, {"must": 1, "should": 0, "could": 1}, 1))
+        self.assertEqual([(m["account"], m["title"]) for m in totals["musts"]], [("PRELIVE", "Pre must")])
+
+    def test_kpi_names_follow_the_configured_accounts(self):
+        from utils.vanguard_helpers import vanguard_kpi_label, vanguard_kpis
+        with patch.dict(os.environ, {"VANGUARD_ACCOUNTS": "PROD,PRELIVE"}):
+            self.assertEqual(vanguard_kpis(), ["Open findings, Vanguard PROD", "Open findings, Vanguard PRELIVE"])
+        with patch.dict(os.environ, {"VANGUARD_ACCOUNTS": "QS"}):
+            self.assertEqual(vanguard_kpis(), ["Open findings, Vanguard QS"])
+        self.assertEqual(vanguard_kpi_label("Open findings, Vanguard PRELIVE"), "PRELIVE")
+        self.assertIsNone(vanguard_kpi_label("Committed"))
+
+    def test_summary_rows_of_each_account_use_its_own_numbers(self):
+        metrics = {"quality": {"Open findings, Vanguard PROD": "63", "Open findings, Vanguard PRELIVE": "9"},
+                   "vanguard": {"accounts": {
+                       "PROD": {"total": 63, "severity": {"must": 0, "should": 62, "could": 1}, "overdue": 0, "in_escalation": 0},
+                       "PRELIVE": {"total": 9, "severity": {"must": 2, "should": 5, "could": 2}, "overdue": 1, "in_escalation": 3}}}}
+        df = sprint_kpi_summary_df(["Open findings, Vanguard PROD", "Open findings, Vanguard PRELIVE"], metrics)
+        self.assertEqual(df["Value"].tolist(), ["63", "0 / 62 / 1", "0 / 0", "9", "2 / 5 / 2", "1 / 3"])
+
+    def test_all_vanguard_columns_exist_for_the_history_even_if_not_reported_now(self):
+        from utils.kpi_helpers import QUALITY_KPIS
+        self.assertIn("Open findings, Vanguard PRELIVE", QUALITY_KPIS)
 
 
 class MustFindingDetailTest(unittest.TestCase):

@@ -821,38 +821,14 @@ def vanguard_account_card(label, account, captured_at=None, width=VANGUARD_CARD_
     return drawing
 
 
-def build_vanguard_cards_pdf_block(vanguard, columns=2, gap=12):
-    """Grid of Vanguard account cards (one per account in scope); empty list when there is nothing to draw."""
-    vanguard = vanguard or {}
-    accounts = vanguard.get("accounts")
-    if not accounts and "severity" in vanguard:
-        # Metrics calculated before the per-account breakdown existed: draw the totals as a single card
-        from utils.vanguard_helpers import scope_accounts
-        accounts = {" + ".join(scope_accounts()): vanguard}
-    if not accounts:
-        return []
-    captured_at = vanguard.get("captured_at")
-    cards = [vanguard_account_card(label, account, captured_at) for label, account in accounts.items()]
-    rows = [cards[i:i + columns] for i in range(0, len(cards), columns)]
-    rows = [row + [""] * (columns - len(row)) for row in rows]
-    col_widths = [VANGUARD_CARD_WIDTH + gap] * columns
-    grid = Table(rows, colWidths=col_widths, hAlign="LEFT")
-    grid.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), gap),
-        ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), gap),
-    ]))
-    return [grid]
-
-
 VANGUARD_MUST_LIMIT = 8
 
 
-def build_vanguard_musts_pdf_block(vanguard, limit=VANGUARD_MUST_LIMIT, now=None):
-    """Must findings listed under the account cards: title, where/when and the fix Vanguard recommends."""
+def build_vanguard_musts_pdf_block(vanguard, account=None, limit=VANGUARD_MUST_LIMIT, now=None):
+    """Must findings of one account, listed under its card: title, where/when and the fix Vanguard recommends."""
     from datetime import datetime, timezone
     from xml.sax.saxutils import escape
-    musts = (vanguard or {}).get("musts") or []
+    musts = [m for m in (vanguard or {}).get("musts") or [] if account is None or m.get("account") == account]
     if not musts:
         return []
     now = now or (vanguard or {}).get("captured_at") or datetime.now(timezone.utc)
@@ -900,4 +876,31 @@ def build_vanguard_musts_pdf_block(vanguard, limit=VANGUARD_MUST_LIMIT, now=None
         flowables.append(KeepTogether([row, Spacer(1, 4)]))
     if len(musts) > limit:
         flowables.append(Paragraph(f"+ {len(musts) - limit} more must findings in Vanguard.", meta))
+    return flowables
+
+
+def vanguard_accounts(vanguard):
+    """Per-account totals of the Vanguard metrics. Metrics calculated before the per-account split are PROD's."""
+    vanguard = vanguard or {}
+    if vanguard.get("accounts"):
+        return vanguard["accounts"]
+    return {"PROD": vanguard} if "severity" in vanguard else {}
+
+
+def build_vanguard_sections_pdf_block(vanguard, labels, lead=()):
+    """One section per account, in the order given: its card and, right under it, its Must findings.
+
+    `lead` (a section title) is kept on the same page as the first card."""
+    accounts = vanguard_accounts(vanguard)
+    captured_at = (vanguard or {}).get("captured_at")
+    flowables = []
+    for label in labels:
+        if label not in accounts:
+            continue
+        card = vanguard_account_card(label, accounts[label], captured_at)
+        card.hAlign = "LEFT"
+        musts = build_vanguard_musts_pdf_block(vanguard, account=label)
+        # The card always travels with the heading and first entry of its Musts; the rest flows over pages
+        flowables += [KeepTogether([*lead, card, Spacer(1, 8), *musts[:2]]), *musts[2:], Spacer(1, 10)]
+        lead = ()
     return flowables

@@ -16,13 +16,13 @@ from reportlab.pdfgen import canvas
 from reportlab.graphics.shapes import Drawing, Line, PolyLine
 from PIL import Image as PILImage
 from utils.kpi_helpers import sprint_kpi_summary_df
-from utils.vanguard_helpers import VANGUARD_KPI
+from utils.vanguard_helpers import vanguard_kpi_name
 from utils.pdf_helpers import (
     SmartKeepTogether, hex_to_reportlab_color, convert_markdown_to_pdf_rich_text,
     split_bugs_and_topics, sort_items_by_label_priority, get_team_label, get_custom_label, sort_items_by_type_and_epic,
     draw_background_landscape, NumberedCanvas, build_demos_pdf_block, build_next_releases_pdf_block,
     format_status_with_emoji, build_custom_extra_table_pdf_block, get_arrow_drawing, get_jira_link_paragraph,
-    extract_numeric_version, build_vanguard_cards_pdf_block, build_vanguard_musts_pdf_block
+    extract_numeric_version, build_vanguard_sections_pdf_block, vanguard_accounts
 )
 
 
@@ -510,25 +510,26 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
     if config.get("include_sprint_kpis", False):
         selected_kpis = config.get("sprint_kpi_selection") or []
         metrics = config.get("current_sprint_metrics") or {}
-        # Vanguard findings are drawn as account cards below the table instead of as table rows
-        vanguard_cards = (build_vanguard_cards_pdf_block(metrics.get("vanguard"))
-                          if VANGUARD_KPI in selected_kpis else [])
-        table_kpis = [name for name in selected_kpis if not (vanguard_cards and name == VANGUARD_KPI)]
+        # Vanguard findings are drawn as one section per account (card + its Musts) instead of as table rows
+        vanguard_kpi_names = {vanguard_kpi_name(label): label for label in vanguard_accounts(metrics.get("vanguard"))}
+        vanguard_labels = [label for name, label in vanguard_kpi_names.items() if name in selected_kpis]
+        table_kpis = [name for name in selected_kpis if name not in vanguard_kpi_names]
         kpi_df = sprint_kpi_summary_df(table_kpis, metrics)
-        if not kpi_df.empty or vanguard_cards:
-            kpi_blocks = build_custom_extra_table_pdf_block(kpi_df, primary_color, styles, is_landscape=True)
-            if kpi_blocks or vanguard_cards:
-                story.append(PageBreak())
-                story.append(SmartKeepTogether([
-                    Paragraph("Sprint KPI Summary:", section_title_style),
-                    Spacer(1, 10)
-                ] + kpi_blocks))
+        summary_title = [Paragraph("Sprint KPI Summary:", section_title_style), Spacer(1, 10)]
+        kpi_blocks = (build_custom_extra_table_pdf_block(kpi_df, primary_color, styles, is_landscape=True)
+                      if not kpi_df.empty else [])
+        vanguard_title = [Paragraph("Vanguard findings:", section_title_style), Spacer(1, 10)]
+        # Without table rows the section title travels with the first Vanguard card instead of standing alone
+        vanguard_cards = build_vanguard_sections_pdf_block(
+            metrics.get("vanguard"), vanguard_labels, lead=vanguard_title if kpi_blocks else summary_title + vanguard_title)
+        if kpi_blocks or vanguard_cards:
+            story.append(PageBreak())
+            if kpi_blocks:
+                story.append(SmartKeepTogether(summary_title + kpi_blocks))
                 if vanguard_cards:
                     story.append(Spacer(1, 10))
-                    story.append(SmartKeepTogether([Paragraph("Vanguard findings:", section_title_style),
-                                                    Spacer(1, 10)] + vanguard_cards))
-                    story.extend(build_vanguard_musts_pdf_block(metrics.get("vanguard")))
-                story.append(Spacer(1, 12))
+            story.extend(vanguard_cards)
+            story.append(Spacer(1, 12))
 
     # 3. Section 2: Outlook (Page Break isolation)
     topics_ot, bugs_ot = split_bugs_and_topics(outlook_df)

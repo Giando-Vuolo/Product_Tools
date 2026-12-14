@@ -5,13 +5,29 @@ from uuid import UUID
 import requests
 
 
-VANGUARD_KPI = "Open findings, Vanguard PROD"
+VANGUARD_KPI_PREFIX = "Open findings, Vanguard "
+
+
+def vanguard_kpi_name(label):
+    """KPI of one Vanguard account, e.g. "Open findings, Vanguard PRELIVE"."""
+    return f"{VANGUARD_KPI_PREFIX}{label}"
+
+
+def vanguard_kpi_label(kpi_name):
+    """Account label of a Vanguard KPI name, or None when the KPI is not a Vanguard one."""
+    name = str(kpi_name).strip()
+    return name[len(VANGUARD_KPI_PREFIX):] if name.startswith(VANGUARD_KPI_PREFIX) else None
+
+
+VANGUARD_KPI = vanguard_kpi_name("PROD")
+# Accounts whose KPI columns may exist in the Confluence history; VANGUARD_ACCOUNTS decides which ones are reported
+KNOWN_ACCOUNT_LABELS = ("PROD", "PRELIVE")
 # Name used before Vanguard's findings were renamed: Confluence KPI tables published with it keep working
 LEGACY_VANGUARD_KPIS = ("Security findings, platform",)
 
 # Accounts in scope by default: findings of other accounts of the project are not counted.
-# Only Production is reported; VANGUARD_ACCOUNTS can narrow or widen it explicitly.
-DEFAULT_ACCOUNTS = "PROD"
+# Production and Pre-production are reported, each with its own KPI; VANGUARD_ACCOUNTS can narrow or widen it.
+DEFAULT_ACCOUNTS = "PROD,PRELIVE"
 # Per-account counts shown on the dashboard
 ACCOUNT_COUNTS = ("must", "overdue", "in-escalation")
 # Severities of Vanguard's classification, most severe first
@@ -22,6 +38,11 @@ def scope_accounts():
     """Account labels in scope (VANGUARD_ACCOUNTS, comma separated), e.g. ["PROD", "PRELIVE"]."""
     raw = os.getenv("VANGUARD_ACCOUNTS", "").strip() or DEFAULT_ACCOUNTS
     return [label.strip() for label in raw.split(",") if label.strip()]
+
+
+def vanguard_kpis():
+    """One KPI name per account in scope, in the order of VANGUARD_ACCOUNTS."""
+    return [vanguard_kpi_name(label) for label in scope_accounts()]
 
 
 def _scope_label(account_name, labels):

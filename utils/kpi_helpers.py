@@ -8,9 +8,10 @@ from html.parser import HTMLParser
 
 import altair as alt
 from utils.sonar_helpers import SONAR_KPIS  # kept: Sonar columns may already exist in the Confluence KPI history
-from utils.vanguard_helpers import LEGACY_VANGUARD_KPIS, VANGUARD_KPI, vanguard_configured
+from utils.vanguard_helpers import (KNOWN_ACCOUNT_LABELS, LEGACY_VANGUARD_KPIS, VANGUARD_KPI, vanguard_configured,
+                                    vanguard_kpi_label, vanguard_kpi_name, vanguard_kpis)
 
-QUALITY_KPIS = [*SONAR_KPIS.values(), VANGUARD_KPI]
+QUALITY_KPIS = [*SONAR_KPIS.values(), *(vanguard_kpi_name(label) for label in KNOWN_ACCOUNT_LABELS)]
 
 # Item-count KPIs (number of tickets, not story points). Counts come from Jira's sprint report
 # (see fetch_exact_sprint_report), so they match Jira's sprint report and burndown chart.
@@ -44,7 +45,7 @@ def normalize_kpi_header(header):
 
 
 def configured_quality_kpis():
-    return [VANGUARD_KPI] if vanguard_configured() else []
+    return vanguard_kpis() if vanguard_configured() else []
 
 
 def vanguard_totals(summary):
@@ -66,8 +67,19 @@ def vanguard_totals(summary):
     }
 
 
+def vanguard_account_stats(vanguard, label):
+    """Totals of one account of the Vanguard metrics. Metrics calculated before the per-account split are PROD's."""
+    if not vanguard:
+        return None
+    if "accounts" in vanguard:
+        return vanguard["accounts"].get(label)
+    return vanguard if label == "PROD" else None
+
+
 def vanguard_detail_rows(vanguard):
-    """Extra rows of the Sprint KPI Summary that explain the Vanguard total: severity and deadlines."""
+    """Extra rows of the Sprint KPI Summary that explain the Vanguard total: severity and deadlines.
+
+    Takes the totals of one account ({"severity", "overdue", "in_escalation"})."""
     if not vanguard:
         return []
     sev = vanguard.get("severity", {})
@@ -192,8 +204,10 @@ def sprint_kpi_summary_df(selected_kpis=None, metrics=None):
         elif name in quality_map:
             value = quality_map.get(name, "")
         rows.append({"KPI": name, "Value": value})
-        if name == VANGUARD_KPI and value != "":
-            rows.extend({"KPI": label, "Value": detail} for label, detail in vanguard_detail_rows(metrics.get("vanguard")))
+        account = vanguard_kpi_label(name)
+        if account and value != "":
+            stats = vanguard_account_stats(metrics.get("vanguard"), account)
+            rows.extend({"KPI": label, "Value": detail} for label, detail in vanguard_detail_rows(stats))
     return pd.DataFrame(rows, columns=["KPI", "Value"])
 
 
@@ -267,8 +281,9 @@ def calculate_current_sprint_metrics(server, token, auth_type, email, sprint_que
         from utils.vanguard_helpers import fetch_platform_findings_summary
         try:
             summary = fetch_platform_findings_summary()
-            quality[VANGUARD_KPI] = str(summary["total"])
             metrics["vanguard"] = {**vanguard_totals(summary), "captured_at": datetime.now(timezone.utc)}
+            quality.update({vanguard_kpi_name(label): str(stats["total"])
+                            for label, stats in metrics["vanguard"]["accounts"].items()})
         except Exception as e:
             warnings.append(f"Vanguard: {e}")
     metrics["quality"] = quality

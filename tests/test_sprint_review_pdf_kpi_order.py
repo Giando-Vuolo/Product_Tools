@@ -145,3 +145,43 @@ def test_no_musts_means_no_must_section():
     config = _vanguard_config(["Open findings, Vanguard PROD"])
     config["current_sprint_metrics"]["vanguard"] = {**VANGUARD, "musts": []}
     assert "Must findings" not in _pdf_text(config)
+
+
+PRE_MUST = {**MUST, "id": "p1", "account": "PRELIVE", "title": "Pre-production must", "resource": "pre-db",
+            "remedy": "Fix it in pre-production."}
+PRE = {"total": 9, "severity": {"must": 1, "should": 5, "could": 3}, "overdue": 1, "in_escalation": 2}
+
+
+def _two_accounts_config(selection):
+    config = _vanguard_config(selection)
+    config["current_sprint_metrics"]["vanguard"] = {
+        **VANGUARD, "accounts": {**VANGUARD["accounts"], "PRELIVE": PRE}, "musts": [PRE_MUST, MUST]}
+    return config
+
+
+def test_preproduction_section_follows_production_with_its_own_card_and_musts():
+    text = _pdf_text(_two_accounts_config(["Open findings, Vanguard PROD", "Open findings, Vanguard PRELIVE"]))
+    order = [text.index(marker) for marker in
+             ("Vanguard · PROD", "Secret is encrypted", "Vanguard · PRELIVE", "Pre-production must", "Outlook:")]
+    assert order == sorted(order)
+    assert "Must findings (1)" in text and text.count("Must findings (1)") == 2
+    assert "Fix it in pre-production." in text
+
+
+def test_only_the_selected_accounts_are_drawn():
+    text = _pdf_text(_two_accounts_config(["Open findings, Vanguard PRELIVE"]))
+    assert "Vanguard · PRELIVE" in text and "Vanguard · PROD" not in text
+    assert "Pre-production must" in text and "Secret is encrypted" not in text
+
+
+def test_a_card_is_never_separated_from_its_first_must_by_a_page_break():
+    from reportlab.platypus import KeepTogether
+    from utils.pdf_helpers import build_vanguard_sections_pdf_block
+    config = _two_accounts_config([])
+    flowables = build_vanguard_sections_pdf_block(config["current_sprint_metrics"]["vanguard"], ["PROD", "PRELIVE"])
+    groups = [f for f in flowables if isinstance(f, KeepTogether)]
+    assert len(groups) == 2
+    for group in groups:  # card (drawing), spacer, "Must findings" heading, first entry
+        assert len(group._content) == 4
+    led = build_vanguard_sections_pdf_block(config["current_sprint_metrics"]["vanguard"], ["PROD"], lead=["TITLE"])
+    assert led[0]._content[0] == "TITLE" and len(led[0]._content) == 5

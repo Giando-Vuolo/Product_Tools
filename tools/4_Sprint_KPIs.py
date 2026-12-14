@@ -21,8 +21,8 @@ from utils.kpi_helpers import (
 )
 
 from utils.sonar_helpers import format_kpi_value
-from utils.vanguard_helpers import (VANGUARD_KPI, vanguard_configured, fetch_platform_findings_summary,
-                                    scope_accounts)
+from utils.vanguard_helpers import (vanguard_configured, fetch_platform_findings_summary, scope_accounts,
+                                    vanguard_kpi_name, vanguard_kpis)
 
 # KPI sources the user can switch on/off: (key, label, configured?). Jira is always used to find the sprint and its
 # dates; its toggle only controls whether its KPIs are shown and published.
@@ -40,7 +40,7 @@ def source_enabled(key):
 
 def selected_quality_kpis():
     """Quality KPI names of the enabled sources, in table order."""
-    return [VANGUARD_KPI] if source_enabled("vanguard") else []
+    return vanguard_kpis() if source_enabled("vanguard") else []
 
 
 def fetch_sprint_kpi_dataset():
@@ -73,10 +73,10 @@ def fetch_sprint_kpi_dataset():
         if vanguard_future:
             try:
                 summary = vanguard_future.result()
-                quality_kpis[VANGUARD_KPI] = summary["total"]
-                detail = vanguard_detail_rows(vanguard_totals(summary))
-                st.session_state.kpi_quality_breakdowns[VANGUARD_KPI] = "  \n".join(
-                    f"{label.strip()}: {value}" for label, value in detail)
+                for label, stats in vanguard_totals(summary)["accounts"].items():
+                    quality_kpis[vanguard_kpi_name(label)] = stats["total"]
+                    st.session_state.kpi_quality_breakdowns[vanguard_kpi_name(label)] = "  \n".join(
+                        f"{row.strip()}: {value}" for row, value in vanguard_detail_rows(stats))
                 st.session_state.kpi_vanguard_fetched_at = datetime.now(timezone.utc)
             except ValueError as e:
                 st.session_state.kpi_error += f"\nWarning: {e}"
