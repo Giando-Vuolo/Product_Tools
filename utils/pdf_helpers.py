@@ -822,25 +822,30 @@ def vanguard_account_card(label, account, captured_at=None, width=VANGUARD_CARD_
 
 
 VANGUARD_MUST_LIMIT = 8
+VANGUARD_COLUMN_MUST_LIMIT = 4  # per column when two accounts share the page
+VANGUARD_PAGE_WIDTH = 2 * VANGUARD_CARD_WIDTH + 12
 
 
-def build_vanguard_musts_pdf_block(vanguard, account=None, limit=VANGUARD_MUST_LIMIT, now=None):
-    """Must findings of one account, listed under its card: title, where/when and the fix Vanguard recommends."""
+def _vanguard_must_styles():
+    base = getSampleStyleSheet()["Normal"]
+    return {
+        "heading": ParagraphStyle("VgMustHeading", parent=base, fontName="Helvetica-Bold", fontSize=10, leading=13,
+                                  textColor=colors.HexColor("#B91C1C"), spaceBefore=4, spaceAfter=6),
+        "title": ParagraphStyle("VgMustTitle", parent=base, fontName="Helvetica-Bold", fontSize=9.5, leading=12,
+                                textColor=colors.HexColor("#0F172A")),
+        "meta": ParagraphStyle("VgMustMeta", parent=base, fontName="Helvetica", fontSize=7.5, leading=10,
+                               textColor=colors.HexColor("#64748B")),
+        "body": ParagraphStyle("VgMustBody", parent=base, fontName="Helvetica", fontSize=8.5, leading=11.5,
+                               textColor=colors.HexColor("#334155"), spaceBefore=2),
+        "empty": ParagraphStyle("VgMustEmpty", parent=base, fontName="Helvetica", fontSize=8.5, leading=11.5,
+                                textColor=colors.HexColor("#64748B"), spaceBefore=2),
+    }
+
+
+def _must_entry(item, styles, width, now, remedy_limit=420):
+    """One Must: red bar, title, where/when line and Vanguard's recommended fix."""
     from datetime import datetime, timezone
     from xml.sax.saxutils import escape
-    musts = [m for m in (vanguard or {}).get("musts") or [] if account is None or m.get("account") == account]
-    if not musts:
-        return []
-    now = now or (vanguard or {}).get("captured_at") or datetime.now(timezone.utc)
-    base = getSampleStyleSheet()["Normal"]
-    heading = ParagraphStyle("VgMustHeading", parent=base, fontName="Helvetica-Bold", fontSize=10, leading=13,
-                             textColor=colors.HexColor("#B91C1C"), spaceBefore=4, spaceAfter=6)
-    title = ParagraphStyle("VgMustTitle", parent=base, fontName="Helvetica-Bold", fontSize=9.5, leading=12,
-                           textColor=colors.HexColor("#0F172A"))
-    meta = ParagraphStyle("VgMustMeta", parent=base, fontName="Helvetica", fontSize=7.5, leading=10,
-                          textColor=colors.HexColor("#64748B"))
-    body = ParagraphStyle("VgMustBody", parent=base, fontName="Helvetica", fontSize=8.5, leading=11.5,
-                          textColor=colors.HexColor("#334155"), spaceBefore=2)
 
     def days_left(resolve_until):
         try:
@@ -850,32 +855,50 @@ def build_vanguard_musts_pdf_block(vanguard, account=None, limit=VANGUARD_MUST_L
         days = (deadline.date() - now.date()).days
         return f" ({days} days left)" if days >= 0 else f" ({-days} days overdue)"
 
-    flowables = [Paragraph(f"Must findings ({len(musts)})", heading)]
-    width = 2 * VANGUARD_CARD_WIDTH + 12 - 8
+    where = " · ".join(part for part in (item.get("account"), item.get("category"), item.get("resource"),
+                                          item.get("region")) if part)
+    dates = []
+    if item.get("created"):
+        dates.append(f"created {item['created']}")
+    if item.get("resolve_until"):
+        dates.append(f"resolve until {item['resolve_until']}{days_left(item['resolve_until'])}")
+    cell = [Paragraph(escape(item.get("title", "")), styles["title"]),
+            Paragraph(escape(" — ".join(part for part in (where, "; ".join(dates)) if part)), styles["meta"])]
+    remedy = item.get("remedy", "")
+    if remedy:
+        cell.append(Paragraph("<b>How to fix:</b> " + escape(remedy[:remedy_limit] + ("…" if len(remedy) > remedy_limit else "")),
+                              styles["body"]))
+    row = Table([["", cell]], colWidths=[4, width - 4])
+    row.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, 0), colors.HexColor("#EF4444")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (0, 0), 0), ("RIGHTPADDING", (0, 0), (0, 0), 0),
+        ("LEFTPADDING", (1, 0), (1, 0), 10), ("RIGHTPADDING", (1, 0), (1, 0), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    return row
+
+
+def _account_musts(vanguard, account):
+    return [m for m in (vanguard or {}).get("musts") or [] if account is None or m.get("account") == account]
+
+
+def _vanguard_now(vanguard):
+    from datetime import datetime, timezone
+    return (vanguard or {}).get("captured_at") or datetime.now(timezone.utc)
+
+
+def build_vanguard_musts_pdf_block(vanguard, account=None, limit=VANGUARD_MUST_LIMIT, now=None):
+    """Must findings of one account, listed under its card: title, where/when and the fix Vanguard recommends."""
+    musts = _account_musts(vanguard, account)
+    if not musts:
+        return []
+    styles, now = _vanguard_must_styles(), now or _vanguard_now(vanguard)
+    flowables = [Paragraph(f"Must findings ({len(musts)})", styles["heading"])]
     for item in musts[:limit]:
-        where = " · ".join(part for part in (item.get("account"), item.get("category"), item.get("resource"),
-                                              item.get("region")) if part)
-        dates = []
-        if item.get("created"):
-            dates.append(f"created {item['created']}")
-        if item.get("resolve_until"):
-            dates.append(f"resolve until {item['resolve_until']}{days_left(item['resolve_until'])}")
-        cell = [Paragraph(escape(item.get("title", "")), title),
-                Paragraph(escape(" — ".join(part for part in (where, "; ".join(dates)) if part)), meta)]
-        remedy = item.get("remedy", "")
-        if remedy:
-            cell.append(Paragraph("<b>How to fix:</b> " + escape(remedy[:420] + ("…" if len(remedy) > 420 else "")), body))
-        row = Table([["", cell]], colWidths=[4, width - 4])
-        row.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (0, 0), colors.HexColor("#EF4444")),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("LEFTPADDING", (0, 0), (0, 0), 0), ("RIGHTPADDING", (0, 0), (0, 0), 0),
-            ("LEFTPADDING", (1, 0), (1, 0), 10), ("RIGHTPADDING", (1, 0), (1, 0), 4),
-            ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-        ]))
-        flowables.append(KeepTogether([row, Spacer(1, 4)]))
+        flowables.append(KeepTogether([_must_entry(item, styles, VANGUARD_PAGE_WIDTH - 8, now), Spacer(1, 4)]))
     if len(musts) > limit:
-        flowables.append(Paragraph(f"+ {len(musts) - limit} more must findings in Vanguard.", meta))
+        flowables.append(Paragraph(f"+ {len(musts) - limit} more must findings in Vanguard.", styles["meta"]))
     return flowables
 
 
@@ -887,16 +910,70 @@ def vanguard_accounts(vanguard):
     return {"PROD": vanguard} if "severity" in vanguard else {}
 
 
-def build_vanguard_sections_pdf_block(vanguard, labels, lead=()):
-    """One section per account, in the order given: its card and, right under it, its Must findings.
+def _two_account_sections(vanguard, labels, lead, accounts):
+    """PROD and PRELIVE side by side: both cards in one row, then their Musts in two columns split by a thin line.
 
-    `lead` (a section title) is kept on the same page as the first card."""
+    Musts are paired by priority (row 1 holds the most urgent of each account) so the table can break between rows.
+    """
+    styles, now, captured_at = _vanguard_must_styles(), _vanguard_now(vanguard), (vanguard or {}).get("captured_at")
+    gap = VANGUARD_PAGE_WIDTH - 2 * VANGUARD_CARD_WIDTH
+    cards = Table([[vanguard_account_card(label, accounts[label], captured_at) for label in labels]],
+                  colWidths=[VANGUARD_CARD_WIDTH + gap, VANGUARD_CARD_WIDTH], hAlign="LEFT")
+    cards.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                               ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0),
+                               ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+
+    columns = []
+    for label in labels:
+        musts = _account_musts(vanguard, label)
+        shown = [_must_entry(m, styles, VANGUARD_CARD_WIDTH - 10, now, remedy_limit=260)
+                 for m in musts[:VANGUARD_COLUMN_MUST_LIMIT]]
+        if not musts:
+            shown = [Paragraph("No Must findings.", styles["empty"])]
+        elif len(musts) > VANGUARD_COLUMN_MUST_LIMIT:
+            shown.append(Paragraph(f"+ {len(musts) - VANGUARD_COLUMN_MUST_LIMIT} more must findings in Vanguard.",
+                                   styles["meta"]))
+        # Red only when there is something to fix; a clean account reads as calm grey
+        heading = ParagraphStyle("VgMustHeadingClean", parent=styles["heading"], textColor=colors.HexColor("#64748B")) \
+            if not musts else styles["heading"]
+        columns.append((Paragraph(f"{label} · Must findings ({len(musts)})", heading), shown))
+    rows_count = max(len(shown) for _, shown in columns)
+    rows = [[columns[0][0], "", columns[1][0]]]
+    for i in range(rows_count):
+        rows.append([columns[0][1][i] if i < len(columns[0][1]) else "", "",
+                     columns[1][1][i] if i < len(columns[1][1]) else ""])
+
+    def musts_table(chunk):
+        table = Table(chunk, colWidths=[VANGUARD_CARD_WIDTH + gap / 2, 0.01, VANGUARD_CARD_WIDTH + gap / 2 - 0.01],
+                      hAlign="LEFT")
+        table.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (0, -1), gap / 2), ("LEFTPADDING", (2, 0), (2, -1), gap / 2),
+            ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("LINEBEFORE", (2, 0), (2, -1), 0.6, colors.HexColor("#CBD5E1")),
+        ]))
+        return table
+
+    # The cards stay with the column titles and the first pair of Musts; the other pairs flow over pages
+    first = KeepTogether([*lead, cards, Spacer(1, 10), musts_table(rows[:2])])
+    rest = [musts_table(rows[2:])] if len(rows) > 2 else []
+    return [first, *rest, Spacer(1, 10)]
+
+
+def build_vanguard_sections_pdf_block(vanguard, labels, lead=()):
+    """Vanguard findings of the accounts to draw, in the order given.
+
+    Two accounts: cards side by side with their Musts in two columns. One account, or three and more: one section
+    per account (its card and, right under it, its Musts). `lead` (a section title) stays with the first card.
+    """
     accounts = vanguard_accounts(vanguard)
+    labels = [label for label in labels if label in accounts]
+    if len(labels) == 2:
+        return _two_account_sections(vanguard, labels, lead, accounts)
     captured_at = (vanguard or {}).get("captured_at")
     flowables = []
     for label in labels:
-        if label not in accounts:
-            continue
         card = vanguard_account_card(label, accounts[label], captured_at)
         card.hAlign = "LEFT"
         musts = build_vanguard_musts_pdf_block(vanguard, account=label)

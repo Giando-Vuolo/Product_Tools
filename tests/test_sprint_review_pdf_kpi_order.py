@@ -159,13 +159,50 @@ def _two_accounts_config(selection):
     return config
 
 
-def test_preproduction_section_follows_production_with_its_own_card_and_musts():
-    text = _pdf_text(_two_accounts_config(["Open findings, Vanguard PROD", "Open findings, Vanguard PRELIVE"]))
-    order = [text.index(marker) for marker in
-             ("Vanguard · PROD", "Secret is encrypted", "Vanguard · PRELIVE", "Pre-production must", "Outlook:")]
-    assert order == sorted(order)
-    assert "Must findings (1)" in text and text.count("Must findings (1)") == 2
+BOTH = ["Open findings, Vanguard PROD", "Open findings, Vanguard PRELIVE"]
+
+
+def test_prod_and_prelive_share_the_page_with_one_must_column_each():
+    text = _pdf_text(_two_accounts_config(BOTH))
+    assert "Vanguard · PROD" in text and "Vanguard · PRELIVE" in text
+    assert "PROD · Must findings (1)" in text and "PRELIVE · Must findings (1)" in text
+    assert "Secret is encrypted" in text and "Pre-production must" in text
     assert "Fix it in pre-production." in text
+    assert text.index("Vanguard · PROD") < text.index("Outlook:") and text.index("Pre-production must") < text.index("Outlook:")
+
+
+def test_two_accounts_fit_one_page_so_the_section_has_no_extra_page():
+    config = _two_accounts_config(BOTH)
+    assert "Vanguard findings:" in _page_texts(config)[2] and "PRELIVE · Must findings" in _page_texts(config)[2]
+
+
+def _page_texts(config):
+    from pypdf import PdfReader
+    from io import BytesIO
+    buffer = build_sprint_review_pdf(_items("OV", "Done"), _items("OT", "To Do"), config)
+    return [page.extract_text() for page in PdfReader(BytesIO(buffer.getvalue() if hasattr(buffer, "getvalue") else buffer.read())).pages]
+
+
+def test_an_account_without_musts_says_so_instead_of_disappearing():
+    config = _two_accounts_config(BOTH)
+    config["current_sprint_metrics"]["vanguard"]["musts"] = [PRE_MUST]
+    text = _pdf_text(config)
+    assert "PROD · Must findings (0)" in text and "No Must findings." in text
+    assert "PRELIVE · Must findings (1)" in text
+
+
+def test_each_column_is_capped_and_says_how_many_are_missing():
+    config = _two_accounts_config(BOTH)
+    config["current_sprint_metrics"]["vanguard"]["musts"] = [
+        {**PRE_MUST, "id": str(i), "title": f"Pre must {i}"} for i in range(6)]
+    text = _pdf_text(config)
+    assert "PRELIVE · Must findings (6)" in text and "Pre must 3" in text and "Pre must 4" not in text
+    assert "+ 2 more must findings in Vanguard." in text
+
+
+def test_a_single_account_keeps_the_full_width_layout():
+    text = _pdf_text(_two_accounts_config(["Open findings, Vanguard PRELIVE"]))
+    assert "Must findings (1)" in text and "PRELIVE · Must findings" not in text
 
 
 def test_only_the_selected_accounts_are_drawn():
@@ -174,14 +211,20 @@ def test_only_the_selected_accounts_are_drawn():
     assert "Pre-production must" in text and "Secret is encrypted" not in text
 
 
-def test_a_card_is_never_separated_from_its_first_must_by_a_page_break():
+def test_stacked_layout_card_is_never_separated_from_its_first_must_by_a_page_break():
     from reportlab.platypus import KeepTogether
     from utils.pdf_helpers import build_vanguard_sections_pdf_block
-    config = _two_accounts_config([])
-    flowables = build_vanguard_sections_pdf_block(config["current_sprint_metrics"]["vanguard"], ["PROD", "PRELIVE"])
+    vanguard = _two_accounts_config([])["current_sprint_metrics"]["vanguard"]
+    vanguard["accounts"]["QS"] = PRE
+    flowables = build_vanguard_sections_pdf_block(vanguard, ["PROD", "PRELIVE", "QS"], lead=["TITLE"])
     groups = [f for f in flowables if isinstance(f, KeepTogether)]
-    assert len(groups) == 2
-    for group in groups:  # card (drawing), spacer, "Must findings" heading, first entry
-        assert len(group._content) == 4
-    led = build_vanguard_sections_pdf_block(config["current_sprint_metrics"]["vanguard"], ["PROD"], lead=["TITLE"])
-    assert led[0]._content[0] == "TITLE" and len(led[0]._content) == 5
+    assert len(groups) == 3  # three accounts fall back to one section each
+    assert groups[0]._content[0] == "TITLE" and len(groups[0]._content) == 5 and len(groups[1]._content) == 4
+
+
+def test_side_by_side_section_is_one_group_with_the_title_cards_and_first_must_pair():
+    from reportlab.platypus import KeepTogether
+    from utils.pdf_helpers import build_vanguard_sections_pdf_block
+    vanguard = _two_accounts_config([])["current_sprint_metrics"]["vanguard"]
+    flowables = build_vanguard_sections_pdf_block(vanguard, ["PROD", "PRELIVE"], lead=["TITLE"])
+    assert isinstance(flowables[0], KeepTogether) and flowables[0]._content[0] == "TITLE"
