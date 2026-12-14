@@ -136,8 +136,15 @@ def default_sprint_review_kpis():
                 parsed.append(name)
         if parsed:
             return parsed
-    # The quality KPIs that are still sources (SonarQube and SBOM Inventory were dropped): one per Vanguard account
-    default = vanguard_kpis()
+    # Jira delivery KPIs plus one Vanguard KPI per configured account (PROD, PRELIVE)
+    default = [
+        "Committed",
+        "Delivered",
+        "Open Bugs (Sev A+B)",
+        "Critical Bugs (Sev A)",
+        "Avg Cycle Time (Days)",
+        *vanguard_kpis(),
+    ]
     return [name for name in default if name in catalog]
 
 

@@ -31,13 +31,18 @@ class DefaultSelectionTests(unittest.TestCase):
                 patch.object(kh, "configured_quality_kpis", return_value=list(quality_kpis)):
             return kh.default_sprint_review_kpis()
 
-    def test_builtin_defaults_are_the_vanguard_kpis_of_every_account(self):
-        both = ["Open findings, Vanguard PROD", "Open findings, Vanguard PRELIVE"]
-        self.assertEqual(self._defaults({"VANGUARD_ACCOUNTS": "PROD,PRELIVE"}, both), both)
+    JIRA = ["Committed", "Delivered", "Open Bugs (Sev A+B)", "Critical Bugs (Sev A)", "Avg Cycle Time (Days)"]
+    BOTH = ["Open findings, Vanguard PROD", "Open findings, Vanguard PRELIVE"]
+
+    def test_builtin_defaults_are_the_jira_kpis_and_the_vanguard_kpis_of_every_account(self):
+        self.assertEqual(self._defaults({"VANGUARD_ACCOUNTS": "PROD,PRELIVE"}, self.BOTH), self.JIRA + self.BOTH)
 
     def test_builtin_defaults_follow_the_configured_accounts(self):
-        defaults = self._defaults({"VANGUARD_ACCOUNTS": "PROD"}, ["Open findings, Vanguard PROD"])
-        self.assertEqual(defaults, ["Open findings, Vanguard PROD"])
+        defaults = self._defaults({"VANGUARD_ACCOUNTS": "PROD"}, self.BOTH[:1])
+        self.assertEqual(defaults, self.JIRA + self.BOTH[:1])
+
+    def test_vanguard_defaults_are_dropped_when_vanguard_is_not_configured(self):
+        self.assertEqual(self._defaults({}, []), self.JIRA)
 
     def test_env_override_keeps_order_and_drops_unknown(self):
         defaults = self._defaults({"DEFAULT_INCLUDED_SPRINT_KPIS": " Releases , Unknown KPI,Delivery % "})
@@ -49,7 +54,7 @@ class DefaultSelectionTests(unittest.TestCase):
     def test_env_with_only_unknown_names_falls_back_to_builtin(self):
         defaults = self._defaults({"DEFAULT_INCLUDED_SPRINT_KPIS": "nope, nada", "VANGUARD_ACCOUNTS": "PROD,PRELIVE"},
                                   ["Open findings, Vanguard PROD", "Open findings, Vanguard PRELIVE"])
-        self.assertEqual(defaults[0], "Open findings, Vanguard PROD")
+        self.assertEqual(defaults, self.JIRA + self.BOTH)
 
 
 class SummaryDfTests(unittest.TestCase):
