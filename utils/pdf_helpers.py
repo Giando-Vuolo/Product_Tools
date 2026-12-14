@@ -760,3 +760,86 @@ def get_arrow_drawing(color):
     d.add(Line(0, 6, 2, 8, strokeColor=colors.black, strokeWidth=1.0))
     d.add(Line(4, 6, 2, 8, strokeColor=colors.black, strokeWidth=1.0))
     return d
+
+
+# --- Vanguard findings cards (Sprint Review PDF) ---------------------------------------------------------------
+VANGUARD_CARD_WIDTH = 336
+VANGUARD_CARD_HEIGHT = 128
+_SEVERITY_COLORS = (("must", "Must", "#EF4444"), ("should", "Should", "#F59E0B"), ("could", "Could", "#3B82F6"))
+
+
+def vanguard_account_card(label, account, captured_at=None, width=VANGUARD_CARD_WIDTH, height=VANGUARD_CARD_HEIGHT):
+    """One card per Vanguard account: open findings, Must/Should/Could bar and Overdue / In escalation indicators."""
+    from reportlab.graphics.shapes import Drawing, Rect, String
+    pad = 14
+    total = account.get("total", 0)
+    severity = account.get("severity", {})
+    drawing = Drawing(width, height)
+    drawing.add(Rect(0.5, 0.5, width - 1, height - 1, rx=8, ry=8, fillColor=colors.white,
+                     strokeColor=colors.HexColor("#CBD5E1"), strokeWidth=1))
+    drawing.add(String(pad, height - 22, f"Vanguard · {label}", fontName="Helvetica-Bold", fontSize=10,
+                       fillColor=colors.HexColor("#1E293B")))
+    drawing.add(String(pad, height - 34, "Open findings", fontName="Helvetica", fontSize=8,
+                       fillColor=colors.HexColor("#64748B")))
+    drawing.add(String(pad, height - 72, str(total), fontName="Helvetica-Bold", fontSize=34,
+                       fillColor=colors.HexColor("#0F172A")))
+
+    # Deadline indicators on the right: red when something is late, grey when everything is on time
+    for index, (key, text) in enumerate((("overdue", "Overdue"), ("in_escalation", "In escalation"))):
+        value = account.get(key, 0)
+        x = width - pad - 118 + index * 62
+        alert = value > 0
+        drawing.add(Rect(x, height - 70, 56, 40, rx=5, ry=5,
+                         fillColor=colors.HexColor("#FEE2E2" if alert else "#F1F5F9"), strokeColor=None))
+        drawing.add(String(x + 28, height - 53, str(value), textAnchor="middle", fontName="Helvetica-Bold", fontSize=15,
+                           fillColor=colors.HexColor("#B91C1C" if alert else "#475569")))
+        drawing.add(String(x + 28, height - 65, text, textAnchor="middle", fontName="Helvetica", fontSize=6.5,
+                           fillColor=colors.HexColor("#7F1D1D" if alert else "#64748B")))
+
+    # Stacked Must / Should / Could bar, proportional to the findings of each severity
+    bar_x, bar_y, bar_w, bar_h = pad, 38, width - 2 * pad, 10
+    counted = sum(severity.get(key, 0) for key, _, _ in _SEVERITY_COLORS)
+    if counted:
+        x = bar_x
+        for key, _, color in _SEVERITY_COLORS:
+            segment = bar_w * severity.get(key, 0) / counted
+            if segment > 0:
+                drawing.add(Rect(x, bar_y, segment, bar_h, fillColor=colors.HexColor(color), strokeColor=None))
+                x += segment
+    else:
+        drawing.add(Rect(bar_x, bar_y, bar_w, bar_h, fillColor=colors.HexColor("#E2E8F0"), strokeColor=None))
+    legend_x = bar_x
+    for key, text, color in _SEVERITY_COLORS:
+        drawing.add(Rect(legend_x, bar_y - 14, 7, 7, fillColor=colors.HexColor(color), strokeColor=None))
+        drawing.add(String(legend_x + 11, bar_y - 13, f"{text} {severity.get(key, 0)}", fontName="Helvetica", fontSize=8,
+                           fillColor=colors.HexColor("#334155")))
+        legend_x += 78
+    note = f"environment {label}, excluding previews"
+    if captured_at:
+        note += f" · captured {captured_at:%Y-%m-%d %H:%M} UTC"
+    drawing.add(String(pad, 6, note, fontName="Helvetica", fontSize=6.5, fillColor=colors.HexColor("#94A3B8")))
+    return drawing
+
+
+def build_vanguard_cards_pdf_block(vanguard, columns=2, gap=12):
+    """Grid of Vanguard account cards (one per account in scope); empty list when there is nothing to draw."""
+    vanguard = vanguard or {}
+    accounts = vanguard.get("accounts")
+    if not accounts and "severity" in vanguard:
+        # Metrics calculated before the per-account breakdown existed: draw the totals as a single card
+        from utils.vanguard_helpers import scope_accounts
+        accounts = {" + ".join(scope_accounts()): vanguard}
+    if not accounts:
+        return []
+    captured_at = vanguard.get("captured_at")
+    cards = [vanguard_account_card(label, account, captured_at) for label, account in accounts.items()]
+    rows = [cards[i:i + columns] for i in range(0, len(cards), columns)]
+    rows = [row + [""] * (columns - len(row)) for row in rows]
+    col_widths = [VANGUARD_CARD_WIDTH + gap] * columns
+    grid = Table(rows, colWidths=col_widths, hAlign="LEFT")
+    grid.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), gap),
+        ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), gap),
+    ]))
+    return [grid]

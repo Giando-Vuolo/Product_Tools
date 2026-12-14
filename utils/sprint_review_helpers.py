@@ -16,12 +16,13 @@ from reportlab.pdfgen import canvas
 from reportlab.graphics.shapes import Drawing, Line, PolyLine
 from PIL import Image as PILImage
 from utils.kpi_helpers import sprint_kpi_summary_df
+from utils.vanguard_helpers import VANGUARD_KPI
 from utils.pdf_helpers import (
     SmartKeepTogether, hex_to_reportlab_color, convert_markdown_to_pdf_rich_text,
     split_bugs_and_topics, sort_items_by_label_priority, get_team_label, get_custom_label, sort_items_by_type_and_epic,
     draw_background_landscape, NumberedCanvas, build_demos_pdf_block, build_next_releases_pdf_block,
     format_status_with_emoji, build_custom_extra_table_pdf_block, get_arrow_drawing, get_jira_link_paragraph,
-    extract_numeric_version
+    extract_numeric_version, build_vanguard_cards_pdf_block
 )
 
 
@@ -509,15 +510,23 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
     if config.get("include_sprint_kpis", False):
         selected_kpis = config.get("sprint_kpi_selection") or []
         metrics = config.get("current_sprint_metrics") or {}
-        kpi_df = sprint_kpi_summary_df(selected_kpis, metrics)
-        if not kpi_df.empty:
+        # Vanguard findings are drawn as account cards below the table instead of as table rows
+        vanguard_cards = (build_vanguard_cards_pdf_block(metrics.get("vanguard"))
+                          if VANGUARD_KPI in selected_kpis else [])
+        table_kpis = [name for name in selected_kpis if not (vanguard_cards and name == VANGUARD_KPI)]
+        kpi_df = sprint_kpi_summary_df(table_kpis, metrics)
+        if not kpi_df.empty or vanguard_cards:
             kpi_blocks = build_custom_extra_table_pdf_block(kpi_df, primary_color, styles, is_landscape=True)
-            if kpi_blocks:
+            if kpi_blocks or vanguard_cards:
                 story.append(PageBreak())
                 story.append(SmartKeepTogether([
                     Paragraph("Sprint KPI Summary:", section_title_style),
                     Spacer(1, 10)
                 ] + kpi_blocks))
+                if vanguard_cards:
+                    story.append(Spacer(1, 10))
+                    story.append(SmartKeepTogether([Paragraph("Vanguard findings:", section_title_style),
+                                                    Spacer(1, 10)] + vanguard_cards))
                 story.append(Spacer(1, 12))
 
     # 3. Section 2: Outlook (Page Break isolation)

@@ -71,3 +71,48 @@ def test_kpi_summary_is_omitted_when_disabled():
     assert "Sprint KPI Summary" not in text
     assert "Outlook:" in text
 
+
+
+VANGUARD = {
+    "total": 65, "severity": {"must": 2, "should": 62, "could": 1}, "overdue": 0, "in_escalation": 0,
+    "accounts": {"PROD": {"total": 65, "severity": {"must": 2, "should": 62, "could": 1}, "overdue": 0, "in_escalation": 0}},
+}
+
+
+def _vanguard_config(selection):
+    config = _config(True)
+    config["sprint_kpi_selection"] = selection
+    config["current_sprint_metrics"] = {**METRICS, "quality": {"Open findings, Vanguard PROD": "65"}, "vanguard": VANGUARD}
+    return config
+
+
+def test_vanguard_is_drawn_as_account_card_after_the_kpi_table():
+    text = _pdf_text(_vanguard_config(["Committed", "Open findings, Vanguard PROD"]))
+    assert text.index("Sprint KPI Summary:") < text.index("Vanguard findings:") < text.index("Outlook:")
+    assert "Vanguard · PROD" in text and "Open findings" in text
+    assert "Must 2" in text and "Should 62" in text and "Could 1" in text
+    # The card replaces the table rows: the KPI name and its indented breakdown are no longer repeated there
+    assert "Must / Should / Could" not in text
+
+
+def test_vanguard_card_only_when_the_kpi_is_selected():
+    text = _pdf_text(_vanguard_config(["Committed"]))
+    assert "Vanguard findings:" not in text
+
+
+def test_selecting_only_vanguard_still_renders_the_section():
+    text = _pdf_text(_vanguard_config(["Open findings, Vanguard PROD"]))
+    assert "Sprint KPI Summary:" in text and "Vanguard · PROD" in text
+
+
+def test_metrics_without_per_account_data_still_draw_one_card():
+    config = _vanguard_config(["Open findings, Vanguard PROD"])
+    config["current_sprint_metrics"]["vanguard"] = {k: v for k, v in VANGUARD.items() if k != "accounts"}
+    text = _pdf_text(config)
+    assert "Vanguard findings:" in text and "Vanguard · PROD" in text and "Must 2" in text
+
+
+def test_without_any_vanguard_data_nothing_is_drawn():
+    config = _vanguard_config(["Open findings, Vanguard PROD"])
+    config["current_sprint_metrics"]["vanguard"] = {}
+    assert "Vanguard findings:" not in _pdf_text(config)

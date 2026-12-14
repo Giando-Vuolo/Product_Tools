@@ -5,12 +5,17 @@ from uuid import UUID
 import requests
 
 
-VANGUARD_KPI = "Security findings, platform"
+VANGUARD_KPI = "Open findings, Vanguard PROD"
+# Name used before Vanguard's findings were renamed: Confluence KPI tables published with it keep working
+LEGACY_VANGUARD_KPIS = ("Security findings, platform",)
 
-# Accounts in scope by default: findings of other accounts of the project are not counted
-DEFAULT_ACCOUNTS = "PROD,PRELIVE"
+# Accounts in scope by default: findings of other accounts of the project are not counted.
+# Only Production is reported; VANGUARD_ACCOUNTS can narrow or widen it explicitly.
+DEFAULT_ACCOUNTS = "PROD"
 # Per-account counts shown on the dashboard
 ACCOUNT_COUNTS = ("must", "overdue", "in-escalation")
+# Severities of Vanguard's classification, most severe first
+SEVERITIES = ("must", "should", "could")
 
 
 def scope_accounts():
@@ -40,6 +45,12 @@ def _counts_of(finding):
     severity, evaluation = classification.get("severity"), finding.get("evaluation")
     return {"must": str(severity).lower() == "must", "overdue": str(evaluation).lower() == "overdue",
             "in-escalation": str(evaluation).lower() == "in-escalation"}
+
+
+def _severity_of(finding):
+    classification = finding.get("classification") if isinstance(finding.get("classification"), dict) else {}
+    severity = str(classification.get("severity") or "").lower()
+    return severity if severity in SEVERITIES else "other"
 
 
 def _auth_url():
@@ -174,16 +185,21 @@ def fetch_platform_findings_summary():
                     raise ValueError("Vanguard returned an invalid open finding.")
                 label = scope.get(_account_of(finding))
                 if label:
-                    findings_in_scope[finding["id"]] = (label, _counts_of(finding))
+                    findings_in_scope[finding["id"]] = (label, _counts_of(finding), _severity_of(finding),
+                                                        str(finding.get("created") or ""))
 
             last_key = payload.get("last_key")
             if last_key is None or last_key == "":
-                accounts = {label: {"total": 0, **{c: 0 for c in ACCOUNT_COUNTS}} for label in labels}
-                for label, counts in findings_in_scope.values():
+                accounts = {label: {"total": 0, **{c: 0 for c in ACCOUNT_COUNTS},
+                                    "severity": {sev: 0 for sev in (*SEVERITIES, "other")}} for label in labels}
+                for label, counts, severity, _created in findings_in_scope.values():
                     accounts[label]["total"] += 1
+                    accounts[label]["severity"][severity] += 1
                     for c in ACCOUNT_COUNTS:
                         accounts[label][c] += counts[c]
-                return {"total": len(findings_in_scope), "accounts": accounts}
+                # "findings": id -> creation timestamp, used for the new/closed comparison between sprints
+                return {"total": len(findings_in_scope), "accounts": accounts,
+                        "findings": {fid: created for fid, (_l, _c, _s, created) in findings_in_scope.items()}}
             if not isinstance(last_key, str) or last_key in cursors:
                 raise ValueError("Vanguard pagination did not complete. No count was saved.")
             cursors.add(last_key)
