@@ -175,6 +175,31 @@ class PageTests(unittest.TestCase):
     def test_missing_config(self):
         at = self._app({})
         self.assertTrue(any(rc.ENV_ICS_URL in e.value and "Configuration" in e.value for e in at.error))
+        self.assertTrue(any(field.label == "Release Calendar ICS URL (private)" for field in at.text_input))
+
+    def test_calendar_link_can_be_saved_without_echoing_secret(self):
+        with patch("dotenv.set_key") as save:
+            at = self._app({})
+            at.text_input[0].set_value("https://calendar.test/private.ics")
+            at.button(key="FormSubmitter:rc_subscription_form-Save calendar link").click().run()
+            save.assert_called_once_with(".env", rc.ENV_ICS_URL, "https://calendar.test/private.ics")
+            self.assertFalse(at.exception, [e.value for e in at.exception])
+            self.assertEqual(at.session_state["release_calendar_ics_url"], "https://calendar.test/private.ics")
+            self.assertEqual(at.text_input[0].value, "")
+            self.assertTrue(any("Load calendar" in item.value for item in at.info))
+
+    def test_invalid_calendar_url_is_not_saved(self):
+        with patch("dotenv.set_key") as save:
+            at = self._app({})
+            at.text_input[0].set_value("not-a-url")
+            at.button(key="FormSubmitter:rc_subscription_form-Save calendar link").click().run()
+            save.assert_not_called()
+            self.assertTrue(any("valid HTTP or HTTPS" in error.value for error in at.error))
+
+    def test_remote_cannot_edit_calendar_url(self):
+        with patch("utils.access.is_remote_request", return_value=True):
+            at = self._app({})
+            self.assertFalse(any(field.label == "Release Calendar ICS URL (private)" for field in at.text_input))
 
     def test_load_shows_kpis_and_tabs(self):
         with patch("utils.release_calendar.fetch_ics", return_value=SAMPLE) as fetch:

@@ -15,11 +15,25 @@ def sonar_configured():
     return all(os.getenv(k) for k in ("SONAR_SERVER", "SONAR_TOKEN", "SONAR_COMPONENT"))
 
 
-def fetch_sonar_kpis(as_of=None):
-    """Returns {column name: value} for SONAR_COMPONENT on the as_of date (today if None).
+def fetch_sonar_component_name():
+    """Return the display name for the configured SonarQube component."""
+    server = os.getenv("SONAR_SERVER", "").rstrip("/")
+    component = os.getenv("SONAR_COMPONENT", "")
+    response = requests.get(f"{server}/api/components/show", params={"component": component},
+                            headers={"Authorization": f"Bearer {os.getenv('SONAR_TOKEN', '')}"},
+                            timeout=15, allow_redirects=False)
+    if response.status_code != 200:
+        raise ValueError(f"SonarQube component lookup failed (HTTP {response.status_code})")
+    payload = response.json()
+    component_data = payload.get("component") if isinstance(payload, dict) else None
+    name = component_data.get("name") if isinstance(component_data, dict) else None
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("SonarQube component lookup returned no display name.")
+    return name.strip()
 
-    Reads the measure history, so a sprint published days later still gets its end-of-sprint values.
-    """
+
+def fetch_sonar_kpi_snapshot(as_of=None):
+    """Return each metric's latest value and its actual analysis date."""
     server = os.getenv("SONAR_SERVER", "").rstrip("/")
     to_date = (as_of or datetime.now()).date()
     params = {
@@ -33,8 +47,13 @@ def fetch_sonar_kpis(as_of=None):
     headers = {"Authorization": f"Bearer {os.getenv('SONAR_TOKEN', '')}"}
     resp = requests.get(f"{server}/api/measures/search_history", headers=headers, params=params, timeout=15)
     if resp.status_code != 200:
-        raise Exception(f"SonarQube API Error {resp.status_code}: {resp.text}")
-    return latest_values(resp.json())
+        raise ValueError(f"SonarQube API Error {resp.status_code}")
+    return latest_measurements(resp.json())
+
+
+def fetch_sonar_kpis(as_of=None):
+    """Return historical metric values for the configured component."""
+    return {name: measurement["value"] for name, measurement in fetch_sonar_kpi_snapshot(as_of).items()}
 
 
 def check_sonar_connection(server, token, component, timeout=8):
@@ -54,11 +73,16 @@ def check_sonar_connection(server, token, component, timeout=8):
 
 
 def latest_values(payload):
+    return {name: measurement["value"] for name, measurement in latest_measurements(payload).items()}
+
+
+def latest_measurements(payload):
     values = {}
     for measure in payload.get("measures", []):
-        points = [p["value"] for p in measure.get("history", []) if p.get("value") is not None]
+        points = [p for p in measure.get("history", []) if p.get("value") is not None]
         if points:
-            values[SONAR_KPIS[measure["metric"]]] = float(points[-1])
+            point = points[-1]
+            values[SONAR_KPIS[measure["metric"]]] = {"value": float(point["value"]), "date": point.get("date")}
     return values
 
 

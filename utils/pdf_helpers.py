@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 import os
 import re
+from xml.sax.saxutils import escape
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter, landscape
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, KeepTogether, Image, Flowable
@@ -479,9 +480,9 @@ def build_next_releases_pdf_block(df, primary_color, styles, is_landscape=False)
         comments = str(row.get('Comments', ''))
         
         table_data.append([
-            Paragraph(version, cell_body_bold_style),
-            Paragraph(date, cell_body_style),
-            Paragraph(comments, cell_body_style)
+            Paragraph(escape(version), cell_body_bold_style),
+            Paragraph(escape(date), cell_body_style),
+            Paragraph(escape(comments).replace("\n", "<br/>"), cell_body_style)
         ])
         
     # Col Widths: Total = 504pt (Portrait) or 684pt (Landscape)
@@ -819,6 +820,179 @@ def vanguard_account_card(label, account, captured_at=None, width=VANGUARD_CARD_
         note += f" · captured {captured_at:%Y-%m-%d %H:%M} UTC"
     drawing.add(String(pad, 6, note, fontName="Helvetica", fontSize=6.5, fillColor=colors.HexColor("#94A3B8")))
     return drawing
+
+
+def sbom_stage_card(label, severity, captured_at=None, total=None,
+                    width=VANGUARD_CARD_WIDTH, height=VANGUARD_CARD_HEIGHT):
+    """Deduplicated SBOM findings and severity distribution for one environment."""
+    from reportlab.graphics.shapes import Rect, String
+    drawing = Drawing(width, height)
+    drawing.add(Rect(0.5, 0.5, width - 1, height - 1, rx=8, ry=8, fillColor=colors.white,
+                     strokeColor=colors.HexColor("#CBD5E1"), strokeWidth=1))
+    drawing.add(String(14, height - 22, f"SBOM · {label}", fontName="Helvetica-Bold", fontSize=10,
+                       fillColor=colors.HexColor("#1E293B")))
+    drawing.add(String(14, height - 34, "Unique dependency findings", fontName="Helvetica", fontSize=8,
+                       fillColor=colors.HexColor("#64748B")))
+    total = sum(severity.values()) if severity is not None else total
+    drawing.add(String(14, height - 72, str(total) if total is not None and str(total).strip() else "N/A",
+                       fontName="Helvetica-Bold", fontSize=34,
+                       fillColor=colors.HexColor("#0F172A")))
+    if severity is None:
+        drawing.add(String(14, 33, "Severity breakdown unavailable; recalculate KPIs.", fontName="Helvetica",
+                           fontSize=8, fillColor=colors.HexColor("#64748B")))
+        drawing.add(String(14, 8, "SBOM snapshot", fontName="Helvetica", fontSize=7,
+                           fillColor=colors.HexColor("#94A3B8")))
+        return drawing
+    categories = [("critical", "Critical", "#B91C1C"), ("high", "High", "#EF4444"),
+                  ("medium", "Medium", "#F59E0B"), ("low", "Low", "#3B82F6")]
+    other = sum(value for key, value in severity.items() if key not in {c[0] for c in categories})
+    values = [(title, severity.get(key, 0), color) for key, title, color in categories]
+    if other:
+        values.append(("Other", other, "#64748B"))
+    total = sum(value for _, value, _ in values)
+    x = 14
+    if total:
+        for _, value, color in values:
+            segment = (width - 28) * value / total
+            if segment:
+                drawing.add(Rect(x, 38, segment, 10, fillColor=colors.HexColor(color), strokeColor=None))
+                x += segment
+    else:
+        drawing.add(Rect(14, 38, width - 28, 10, fillColor=colors.HexColor("#E2E8F0"), strokeColor=None))
+    step = (width - 28) / len(values)
+    for i, (title, value, color) in enumerate(values):
+        x = 14 + i * step
+        drawing.add(Rect(x, 24, 6, 6, fillColor=colors.HexColor(color), strokeColor=None))
+        drawing.add(String(x + 9, 24, f"{title} {value}", fontName="Helvetica", fontSize=7,
+                           fillColor=colors.HexColor("#334155")))
+    note = "Unique CVE and package version per environment"
+    if captured_at:
+        note += f" · captured {captured_at:%Y-%m-%d %H:%M} UTC"
+    drawing.add(String(14, 6, note, fontName="Helvetica", fontSize=6.5, fillColor=colors.HexColor("#94A3B8")))
+    return drawing
+
+
+def build_sbom_cards_pdf_block(sbom, labels, lead=(), totals=None):
+    stages = (sbom or {}).get("stages", {})
+    details = (sbom or {}).get("critical_findings") or {}
+    totals = totals or {}
+    blocks = []
+    for start in range(0, len(labels), 2):
+        group = labels[start:start + 2]
+        cards = [sbom_stage_card(label, stages.get(label), (sbom or {}).get("captured_at"), totals.get(label))
+                 for label in group]
+        table = Table([cards], colWidths=[VANGUARD_CARD_WIDTH + (12 if i == 0 and len(cards) == 2 else 0)
+                                        for i in range(len(cards))], hAlign="LEFT")
+        table.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                   ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                                   ("TOPPADDING", (0, 0), (-1, -1), 0),
+                                   ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+        critical = _sbom_critical_sections(group, stages, details)
+        blocks.extend([KeepTogether([*lead, table, Spacer(1, 10), critical[0]]), *critical[1:], Spacer(1, 10)])
+        lead = ()
+    return blocks
+
+
+def _sbom_critical_sections(labels, stages, details):
+    """Render critical CVE/package findings below the selected environment cards."""
+    from datetime import datetime, timezone
+
+    styles = _vanguard_must_styles()
+    now = datetime.now(timezone.utc)
+    two_columns = len(labels) == 2
+    widths = ([VANGUARD_CARD_WIDTH + 6, VANGUARD_CARD_WIDTH + 6]
+              if two_columns else [VANGUARD_CARD_WIDTH])
+    columns = []
+    for label in labels:
+        counts = stages.get(label)
+        count = counts.get("critical") if counts is not None else None
+        available = label in details
+        heading = f"{label} · Critical findings ({count if count is not None else 'N/A'})"
+        if count == 0:
+            items = [Paragraph("No critical findings.", styles["empty"])]
+        elif not available or count is None:
+            items = [Paragraph("Critical finding details unavailable; recalculate KPIs.", styles["empty"])]
+        else:
+            findings = details[label]
+            items = []
+            for finding in findings[:VANGUARD_COLUMN_MUST_LIMIT if two_columns else VANGUARD_MUST_LIMIT]:
+                components = ", ".join(finding.get("components") or [])
+                package = finding["purl"]
+                components = components[:260] + ("…" if len(components) > 260 else "")
+                package = package[:420] + ("…" if len(package) > 420 else "")
+                item = {"title": finding["cve_id"], "resource": f"Package: {package}",
+                        "category": f"Components: {components}" if components else ""}
+                items.append(_must_entry(item, styles, widths[0] - 16, now))
+            remaining = count - len(items)
+            if remaining > 0:
+                message = (f"+ {remaining} more critical findings in SBOM." if len(findings) > len(items)
+                           else "Some critical finding details are unavailable; recalculate KPIs.")
+                items.append(Paragraph(message, styles["meta"]))
+        heading_style = styles["heading"] if count else styles["empty"]
+        columns.append((Paragraph(escape(heading), heading_style), items))
+
+    rows = [[heading for heading, _ in columns]]
+    for index in range(max(len(items) for _, items in columns)):
+        rows.append([items[index] if index < len(items) else "" for _, items in columns])
+
+    def row_table(chunk):
+        table = Table(chunk, colWidths=widths, hAlign="LEFT")
+        style = [("VALIGN", (0, 0), (-1, -1), "TOP"),
+                 ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                 ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]
+        if two_columns:
+            style.extend([("LEFTPADDING", (1, 0), (1, -1), 6),
+                          ("LINEBEFORE", (1, 0), (1, -1), 0.6, colors.HexColor("#CBD5E1"))])
+        table.setStyle(TableStyle(style))
+        return table
+
+    return [row_table(rows[:2]), *[row_table([row]) for row in rows[2:]]]
+
+
+def build_sonar_card_pdf_block(metrics, lead=(), metadata=None):
+    """Render the selected SonarQube metrics in a single card."""
+    if not metrics:
+        return []
+    from reportlab.graphics.shapes import Rect, String
+    from reportlab.lib.utils import simpleSplit
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    metadata = metadata or {}
+    dates = metadata.get("dates") or {}
+    service = str(metadata.get("component_name") or "unavailable")
+    width = VANGUARD_CARD_WIDTH
+    available_width = width - 28
+    words = []
+    for word in f"Service: {service}".split():
+        while stringWidth(word, "Helvetica", 7) > available_width:
+            split_at = 1
+            while split_at < len(word) and stringWidth(word[:split_at + 1], "Helvetica", 7) <= available_width:
+                split_at += 1
+            words.append(word[:split_at])
+            word = word[split_at:]
+        words.append(word)
+    service_lines = simpleSplit(" ".join(words), "Helvetica", 7, available_width)
+    height = VANGUARD_CARD_HEIGHT + 9 * (len(service_lines) - 1)
+    drawing = Drawing(width, height)
+    drawing.add(Rect(0.5, 0.5, width - 1, height - 1, rx=8, ry=8, fillColor=colors.white,
+                     strokeColor=colors.HexColor("#CBD5E1"), strokeWidth=1))
+    drawing.add(String(14, height - 22, "SonarQube", fontName="Helvetica-Bold", fontSize=10,
+                       fillColor=colors.HexColor("#1E293B")))
+    column_width = (width - 28) / len(metrics)
+    for index, (name, value) in enumerate(metrics):
+        x = 14 + index * column_width
+        drawing.add(String(x, height - 45, name, fontName="Helvetica", fontSize=8,
+                           fillColor=colors.HexColor("#64748B")))
+        drawing.add(String(x, height - 78, str(value) if value is not None and str(value).strip() else "N/A",
+                           fontName="Helvetica-Bold", fontSize=17, fillColor=colors.HexColor("#0F172A")))
+        analysis_date = str(dates.get(name) or "")[:10] or "unavailable"
+        drawing.add(String(x, height - 92, f"Analysis: {analysis_date}", fontName="Helvetica", fontSize=6.5,
+                           fillColor=colors.HexColor("#64748B")))
+    for index, line in enumerate(service_lines):
+        drawing.add(String(14, 8 + 9 * (len(service_lines) - index - 1), line, fontName="Helvetica", fontSize=7,
+                           fillColor=colors.HexColor("#94A3B8")))
+    drawing.hAlign = "LEFT"
+    return [KeepTogether([*lead, drawing]), Spacer(1, 10)]
 
 
 VANGUARD_MUST_LIMIT = 8

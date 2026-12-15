@@ -2,9 +2,11 @@ import os
 import re
 
 import requests
+from packageurl import PackageURL
 
 # Column name used in the dashboard, the Confluence table and the charts.
 SBOM_KPI = "Dependencies Findings"
+SBOM_KPI_PREFIX = "Dependencies Findings, SBOM "
 
 # Severity categories of the SBOM Inventory cve_rating, most severe first
 SBOM_SEVERITIES = ("critical", "high", "medium", "low", "info", "none")
@@ -33,7 +35,7 @@ def fetch_dependency_findings_by_severity():
     auth = (os.getenv("SBOM_API_KEY", ""), os.getenv("SBOM_API_SECRET", ""))
     resp = requests.get(f"{server}/ns/{os.getenv('SBOM_NAMESPACE_ID')}/apps", auth=auth, timeout=15)
     if resp.status_code != 200:
-        raise Exception(f"SBOM Inventory API Error {resp.status_code}: {resp.text}")
+        raise ValueError(f"SBOM Inventory API Error {resp.status_code}")
     return findings_by_severity(resp.json(), os.getenv("SBOM_APP_ID"))
 
 
@@ -41,6 +43,101 @@ def scope_stages():
     """Stage labels shown per stage, e.g. ["PROD", "PRELIVE"]."""
     raw = os.getenv("SBOM_STAGES", "").strip() or DEFAULT_STAGES
     return [label.strip() for label in raw.split(",") if label.strip()]
+
+
+def sbom_kpi_name(label):
+    return f"{SBOM_KPI_PREFIX}{label}"
+
+
+def sbom_kpi_label(name):
+    name = str(name).strip()
+    return name[len(SBOM_KPI_PREFIX):] if name.startswith(SBOM_KPI_PREFIX) else None
+
+
+def sbom_kpis():
+    return [sbom_kpi_name(label) for label in scope_stages()]
+
+
+def fetch_deduplicated_findings_by_stage():
+    """Return unique CVE/package-version counts per configured stage and severity."""
+    server = os.getenv("SBOM_SERVER", "").rstrip("/")
+    auth = (os.getenv("SBOM_API_KEY", ""), os.getenv("SBOM_API_SECRET", ""))
+    url = f"{server}/ns/{os.getenv('SBOM_NAMESPACE_ID')}/apps/{os.getenv('SBOM_APP_ID')}/cves"
+    labels = scope_stages()
+    findings = {label: {} for label in labels}
+    critical_details = {label: {} for label in labels}
+    seen_stages, cursors, params = set(), set(), {}
+    for _ in range(1000):
+        response = requests.get(url, auth=auth, params=dict(params), timeout=30, allow_redirects=False)
+        if response.status_code != 200:
+            raise ValueError(f"SBOM Inventory CVE list failed (HTTP {response.status_code})")
+        payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list) or "next" not in payload:
+            raise ValueError("SBOM Inventory returned an invalid CVE list; no counts were saved.")
+        for record in payload["data"]:
+            if not isinstance(record, dict) or not isinstance(record.get("stages"), list) or not record["stages"]:
+                raise ValueError("SBOM Inventory returned invalid stage data; no counts were saved.")
+            if any(not isinstance(stage, (str, dict)) for stage in record["stages"]):
+                raise ValueError("SBOM Inventory returned invalid stage data; no counts were saved.")
+            names = _stage_names(record)
+            if len(names) != len(record["stages"]) or any(not isinstance(name, str) or not name.strip() for name in names):
+                raise ValueError("SBOM Inventory returned an invalid stage name; no counts were saved.")
+            matched = {_stage_label(name, labels) for name in names}
+            matched.discard(None)
+            seen_stages.update(matched)
+            if not matched:
+                continue
+            cve_id = record.get("cve_id")
+            severity = record.get("severity")
+            purls = record.get("purl")
+            if (not isinstance(cve_id, str) or not cve_id.strip()
+                    or not isinstance(severity, str) or not severity.strip()
+                    or not isinstance(purls, list) or not purls):
+                raise ValueError("SBOM Inventory returned a finding without CVE, severity or package identity; no counts were saved.")
+            severity = severity.strip().lower()
+            packages = set()
+            for value in purls:
+                if not isinstance(value, str):
+                    raise ValueError("SBOM Inventory returned an invalid package URL; no counts were saved.")
+                try:
+                    package = PackageURL.from_string(value)
+                except ValueError as exc:
+                    raise ValueError("SBOM Inventory returned an invalid package URL; no counts were saved.") from exc
+                if not package.version:
+                    raise ValueError("SBOM Inventory returned a package without a version; no counts were saved.")
+                packages.add(package.to_string())
+            for label in matched:
+                for package in packages:
+                    key = (cve_id.strip().upper(), package)
+                    previous = findings[label].get(key)
+                    if previous is not None and previous != severity:
+                        raise ValueError("SBOM Inventory returned conflicting severities for a finding; no counts were saved.")
+                    findings[label][key] = severity
+                    if severity == "critical":
+                        components = critical_details[label].setdefault(key, set())
+                        component = record.get("component_ref")
+                        if isinstance(component, str) and component.strip():
+                            components.add(component.strip())
+        cursor = payload.get("next")
+        if not cursor:
+            counts = {}
+            for label in labels:
+                if label not in seen_stages:
+                    continue
+                severities = {severity: 0 for severity in SBOM_SEVERITIES}
+                for severity in findings[label].values():
+                    severities[severity] = severities.get(severity, 0) + 1
+                counts[label] = severities
+            details = {label: [{"cve_id": cve, "purl": package, "components": sorted(components)}
+                               for (cve, package), components in sorted(critical_details[label].items())]
+                       for label in counts}
+            return {"stages": counts, "critical_findings": details,
+                    "missing_stages": [label for label in labels if label not in seen_stages]}
+        if not isinstance(cursor, str) or cursor in cursors:
+            raise ValueError("SBOM Inventory CVE list pagination did not complete; no counts were saved.")
+        cursors.add(cursor)
+        params["next"] = cursor
+    raise ValueError("SBOM Inventory CVE list pagination limit reached; no counts were saved.")
 
 
 def _stage_label(stage_name, labels):
@@ -70,7 +167,7 @@ def fetch_findings_by_stage():
     for _ in range(1000):
         resp = requests.get(url, auth=auth, params=dict(params), timeout=30, allow_redirects=False)
         if resp.status_code != 200:
-            raise Exception(f"SBOM Inventory CVE list failed (HTTP {resp.status_code})")
+            raise ValueError(f"SBOM Inventory CVE list failed (HTTP {resp.status_code})")
         payload = resp.json()
         for cve in payload.get("data") or []:
             severity = str(cve.get("severity") or "").lower()
@@ -83,10 +180,10 @@ def fetch_findings_by_stage():
         if not next_cursor:
             return {"stages": stages, "stage_names": sorted(stage_names)}
         if next_cursor in cursors:
-            raise Exception("SBOM Inventory CVE list pagination did not complete")
+            raise ValueError("SBOM Inventory CVE list pagination did not complete")
         cursors.add(next_cursor)
         params["next"] = next_cursor
-    raise Exception("SBOM Inventory CVE list pagination limit reached")
+    raise ValueError("SBOM Inventory CVE list pagination limit reached")
 
 
 def format_stage_breakdown(by_stage):
@@ -127,7 +224,7 @@ def findings_by_severity(payload, app_id):
     # cve_rating counts every vulnerable component once per stage (dev + prod), same total as the UI app card
     app = next((a for a in payload.get("apps", []) if a.get("guid") == app_id), None)
     if app is None:
-        raise Exception(f"App {app_id} not found in the SBOM Inventory namespace")
+        raise ValueError(f"App {app_id} not found in the SBOM Inventory namespace")
     rating = app.get("cve_rating", {})
     ordered = {sev: rating.get(sev, 0) for sev in SBOM_SEVERITIES}
     ordered.update({sev: n for sev, n in rating.items() if sev not in ordered})

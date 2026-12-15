@@ -17,10 +17,13 @@ from utils.kpi_helpers import (
     format_sprint_label,
     QUALITY_KPIS, configured_quality_kpis, build_code_quality_chart,
     ITEM_KPIS, ITEMS_COMMITTED_KPI, ITEMS_ADDED_KPI, ITEMS_DELIVERED_KPI, build_items_chart,
-    compute_sprint_metrics, metrics_to_table_row, without_jira_kpis, vanguard_totals, vanguard_detail_rows
+    compute_sprint_metrics, metrics_to_table_row, without_jira_kpis, vanguard_totals, vanguard_detail_rows,
+    historical_sonar_kpis, historical_sonar_snapshot, is_quality_kpi,
 )
 
-from utils.sonar_helpers import format_kpi_value
+from utils.sonar_helpers import SONAR_KPIS, sonar_configured, fetch_sonar_component_name, format_kpi_value
+from utils.sbom_helpers import (sbom_configured, sbom_kpis, sbom_kpi_name,
+                                fetch_deduplicated_findings_by_stage, format_severity_breakdown)
 from utils.vanguard_helpers import (vanguard_configured, fetch_platform_findings_summary, scope_accounts,
                                     vanguard_kpi_name, vanguard_kpis)
 
@@ -28,6 +31,8 @@ from utils.vanguard_helpers import (vanguard_configured, fetch_platform_findings
 # dates; its toggle only controls whether its KPIs are shown and published.
 KPI_SOURCES = [
     ("jira", "Jira", lambda: True),
+    ("sonar", "SonarQube", sonar_configured),
+    ("sbom", "SBOM Inventory", sbom_configured),
     ("vanguard", "Vanguard", vanguard_configured),
 ]
 
@@ -40,7 +45,18 @@ def source_enabled(key):
 
 def selected_quality_kpis():
     """Quality KPI names of the enabled sources, in table order."""
-    return vanguard_kpis() if source_enabled("vanguard") else []
+    return ((list(SONAR_KPIS.values()) if source_enabled("sonar") else [])
+            + (sbom_kpis() if source_enabled("sbom") else [])
+            + (vanguard_kpis() if source_enabled("vanguard") else []))
+
+
+def enabled_sources():
+    return frozenset(key for key, _, _ in KPI_SOURCES if source_enabled(key))
+
+
+def invalidate_current_kpis():
+    st.session_state.pop("current_sprint_metrics", None)
+    st.session_state.pop("current_sprint_kpi_df", None)
 
 
 def fetch_sprint_kpi_dataset():
@@ -54,10 +70,11 @@ def fetch_sprint_kpi_dataset():
     sprint_query = st.session_state.get("kpi_sprint_query", "")
     selected_types = st.session_state.get("kpi_selected_types", [])
     
-    # Vanguard does not depend on the Jira result, so it runs in parallel with it.
+    # Snapshot sources do not depend on the Jira result.
     # Worker threads never touch st.session_state; results are read back on the script thread.
     executor = ThreadPoolExecutor(max_workers=4)
     vanguard_future = executor.submit(fetch_platform_findings_summary) if source_enabled("vanguard") else None
+    sbom_future = executor.submit(fetch_deduplicated_findings_by_stage) if source_enabled("sbom") else None
     try:
         res = fetch_sprint_kpi_data(server, token, auth_type, email, sprint_query, selected_types)
 
@@ -67,9 +84,37 @@ def fetch_sprint_kpi_dataset():
             return
 
         quality_kpis = {}
-        # Breakdown shown under a quality KPI (Vanguard severity and deadlines), by KPI name
+        st.session_state.kpi_sonar_component_name = None
+        st.session_state.kpi_sonar_dates = {}
+        if source_enabled("sonar"):
+            try:
+                snapshot = historical_sonar_snapshot(res.get("sprint_end"))
+                quality_kpis.update({name: measurement["value"] for name, measurement in snapshot.items()})
+                st.session_state.kpi_sonar_dates = {name: measurement.get("date") for name, measurement in snapshot.items()}
+            except (ValueError, KeyError, TypeError, requests.RequestException) as e:
+                st.session_state.kpi_error += f"\nWarning: SonarQube: {e}"
+            try:
+                st.session_state.kpi_sonar_component_name = fetch_sonar_component_name()
+            except (ValueError, requests.RequestException) as e:
+                st.session_state.kpi_error += f"\nWarning: SonarQube component name: {e}"
         st.session_state.kpi_quality_breakdowns = {}
         st.session_state.kpi_vanguard_fetched_at = None
+        st.session_state.kpi_vanguard = None
+        st.session_state.kpi_sbom = None
+        if sbom_future:
+            try:
+                sbom = sbom_future.result()
+                st.session_state.kpi_sbom = {"stages": sbom["stages"],
+                                             "critical_findings": sbom.get("critical_findings"),
+                                             "captured_at": datetime.now(timezone.utc)}
+                for label, counts in sbom["stages"].items():
+                    name = sbom_kpi_name(label)
+                    quality_kpis[name] = sum(counts.values())
+                    st.session_state.kpi_quality_breakdowns[name] = format_severity_breakdown(counts)
+                if sbom["missing_stages"]:
+                    st.session_state.kpi_error += f"\nWarning: SBOM Inventory stages not found: {', '.join(sbom['missing_stages'])}."
+            except (ValueError, KeyError, TypeError, requests.RequestException) as e:
+                st.session_state.kpi_error += f"\nWarning: SBOM Inventory: {e}"
         if vanguard_future:
             try:
                 summary = vanguard_future.result()
@@ -78,12 +123,15 @@ def fetch_sprint_kpi_dataset():
                     st.session_state.kpi_quality_breakdowns[vanguard_kpi_name(label)] = "  \n".join(
                         f"{row.strip()}: {value}" for row, value in vanguard_detail_rows(stats))
                 st.session_state.kpi_vanguard_fetched_at = datetime.now(timezone.utc)
+                st.session_state.kpi_vanguard = {**vanguard_totals(summary),
+                                                "captured_at": st.session_state.kpi_vanguard_fetched_at}
             except ValueError as e:
                 st.session_state.kpi_error += f"\nWarning: {e}"
     finally:
         executor.shutdown(wait=False)
 
     st.session_state.kpi_quality = quality_kpis
+    st.session_state.kpi_calculated_sources = enabled_sources()
     st.session_state.kpi_data = res.get("df", pd.DataFrame())
     st.session_state.kpi_gh_added_keys = res.get("gh_added_keys", [])
     st.session_state.kpi_scope_counts = res.get("scope_counts")
@@ -130,7 +178,7 @@ def render_confluence_kpi_charts(df_hist, include_current=True, max_sprints=5):
             new_row = {}
             for col in df_plot.columns:
                 col_lower = col.lower().strip()
-                if col.strip() in QUALITY_KPIS:
+                if is_quality_kpi(col.strip()):
                     new_row[col] = current_metrics.get("quality", {}).get(col.strip(), "")
                 elif col.strip() in ITEM_KPIS:
                     new_row[col] = current_metrics.get("items", {}).get(col.strip(), "")
@@ -329,13 +377,13 @@ def render_confluence_kpi_charts(df_hist, include_current=True, max_sprints=5):
         else:
             st.info("No Items data found in table.")
 
-    for name in QUALITY_KPIS:
+    for name in set(QUALITY_KPIS) | set(selected_quality_kpis()):
         if find_column(df_plot, [name]):
             df_plot[name] = extract_numeric_col(df_plot, [name])
-    chart_quality = build_code_quality_chart(df_plot)
+    chart_quality = build_code_quality_chart(df_plot, selected_quality_kpis())
     if chart_quality is not None:
         st.markdown("<br/>", unsafe_allow_html=True)
-        st.caption("Vanguard Findings Trend (PROD)")
+        st.caption("Quality and Security KPI Trends")
         st.altair_chart(chart_quality)
 
 def render_dashboard():
@@ -418,7 +466,7 @@ def render_dashboard():
     jira_on = source_enabled("jira")
     quality_names = selected_quality_kpis()
     quality_values = {name: format_kpi_value(name, quality_kpis.get(name)) if name in quality_names else ""
-                      for name in QUALITY_KPIS}
+                      for name in set(QUALITY_KPIS) | set(quality_names)}
     current_metrics = {
         "sprint_name": st.session_state.get("kpi_sprint_name") or st.session_state.get("kpi_sprint_query"),
         "dates": date_str,
@@ -432,6 +480,10 @@ def render_dashboard():
         "cycle_time": avg_cycle_time,
         "items": items_metrics,
         "quality": quality_values,
+        "sonar": {"component_name": st.session_state.get("kpi_sonar_component_name"),
+                  "dates": st.session_state.get("kpi_sonar_dates", {})} if source_enabled("sonar") else None,
+        "vanguard": st.session_state.get("kpi_vanguard"),
+        "sbom": st.session_state.get("kpi_sbom") if source_enabled("sbom") else None,
     }
     st.session_state.current_sprint_metrics = current_metrics if jira_on else without_jira_kpis(current_metrics)
 
@@ -514,7 +566,7 @@ def render_jira_kpis(df, total_sp, achieved_sp, sprint_pct, releases_count, reso
 
 
 def render_quality_kpis(quality_names, quality_kpis):
-    """Code quality KPIs of the enabled sources (Vanguard)."""
+    """Quality and security KPIs of the enabled sources."""
     if quality_names:
         st.divider()
         sources = []
@@ -525,7 +577,15 @@ def render_quality_kpis(quality_names, quality_kpis):
                                f"captured {captured_at:%Y-%m-%d %H:%M UTC}")
             else:
                 sources.append("current findings not available; calculate KPIs to retry")
-        st.caption("Vanguard findings: " + " · ".join(sources))
+        if sources:
+            st.caption("Vanguard findings: " + " · ".join(sources))
+        if source_enabled("sonar"):
+            name = st.session_state.get("kpi_sonar_component_name")
+            component_key = os.getenv("SONAR_COMPONENT", "")
+            component = f"{name} ({component_key})" if name else f"component key: {component_key} (name unavailable)"
+            st.caption(f"SonarQube service: {component}. Latest available analysis on or before the sprint end date.")
+        if source_enabled("sbom"):
+            st.caption("SBOM Inventory: unique CVE and package version per environment; current snapshot, not historical sprint data.")
         for start in range(0, len(quality_names), 4):
             for col, name in zip(st.columns(4), quality_names[start:start + 4]):
                 col.metric(name, format_kpi_value(name, quality_kpis.get(name)) or "N/A")
@@ -540,6 +600,7 @@ def render_confluence_publisher(date_str, total_sp, achieved_sp, sprint_pct, rel
     """Append the current sprint's KPIs (enabled sources only) to the Confluence KPI page, and show its history."""
     st.markdown("### 🔌 Confluence Publisher")
     st.markdown("Append this sprint's KPIs to a Confluence page. If the page doesn't exist, it will be created.")
+    st.caption("Only PROD environment KPIs from SBOM and Vanguard are published; Jira and SonarQube are unchanged.")
     
     # Load defaults from env
     default_conf_server = os.getenv("CONFLUENCE_SERVER", "")
@@ -646,6 +707,7 @@ st.markdown("**KPI Sources**",
 for col, (src_key, src_label, is_configured) in zip(st.columns(len(KPI_SOURCES)), KPI_SOURCES):
     configured = is_configured()
     col.toggle(src_label, value=configured, key=f"kpi_src_{src_key}", disabled=not configured,
+               on_change=invalidate_current_kpis,
                help=None if configured else f"{src_label} is not configured. Set it up on the Configuration page.")
 if not source_enabled("jira") and not selected_quality_kpis():
     st.warning("All KPI sources are off: switch on at least one.")
@@ -691,7 +753,9 @@ if st.session_state.kpi_loading:
 if st.session_state.get("kpi_error"):
     st.error(st.session_state.kpi_error)
 
-if st.session_state.kpi_data is not None:
+if st.session_state.kpi_data is not None and st.session_state.get("kpi_calculated_sources") != enabled_sources():
+    st.info("KPI sources changed. Calculate KPIs again before displaying or publishing results.")
+elif st.session_state.kpi_data is not None:
     render_dashboard()
 
 
@@ -718,11 +782,18 @@ def run_batch_kpis(sprints, selected_types):
         metrics = compute_sprint_metrics(res)
         if not source_enabled("jira"):
             metrics = without_jira_kpis(metrics)
-        # Vanguard is a "today" value, so the quality KPIs of past sprints stay empty
+        if source_enabled("sonar"):
+            try:
+                metrics["quality"].update({name: format_kpi_value(name, value)
+                                           for name, value in historical_sonar_kpis(res.get("sprint_end")).items()})
+            except (ValueError, KeyError, TypeError, requests.RequestException) as e:
+                errors.append(f"{sprint}: SonarQube: {e}")
+        # Current SBOM and Vanguard snapshots are not historical sprint values.
         rows.append({"sprint_val": sprint, "sprint_name": res.get("sprint_name") or sprint, "metrics": metrics})
     progress.empty()
     st.session_state.batch_kpi_rows = rows
     st.session_state.batch_kpi_errors = errors
+    st.session_state.batch_kpi_sources = enabled_sources()
 
 
 def build_batch_preview_df(rows, df_hist=None):
@@ -762,6 +833,9 @@ for err in st.session_state.get("batch_kpi_errors", []):
     st.warning(err)
 
 batch_rows = st.session_state.get("batch_kpi_rows") or []
+if batch_rows and st.session_state.get("batch_kpi_sources") != enabled_sources():
+    st.info("KPI sources changed. Calculate Batch KPIs again before displaying or publishing results.")
+    batch_rows = []
 if batch_rows:
     st.markdown("#### 📋 Calculated KPIs (preview, not published yet)")
     df_batch_table = pd.DataFrame([metrics_to_table_row(r["sprint_name"], r["metrics"]) for r in batch_rows])
@@ -802,6 +876,7 @@ if batch_rows:
     render_confluence_kpi_charts(df_preview, include_current=False, max_sprints=max_sprints)
 
     st.markdown("#### 🚀 Publish")
+    st.caption("Only PROD environment KPIs from SBOM and Vanguard are published; existing history is retained.")
     if not can_use_confluence:
         st.warning("⚠️ **Confluence Connection**: Not configured. Please set CONFLUENCE_SERVER and CONFLUENCE_API_TOKEN.")
     else:
@@ -820,6 +895,7 @@ if batch_rows:
                             space_key=batch_space, page_title=batch_page,
                             sprint_val=r["sprint_val"], sprint_name=r["sprint_name"], metrics=r["metrics"],
                             replace_existing=True,
+                            preserve_existing_quality=True,
                             upload_charts=(i == len(selected) - 1),  # charts only once, after the last row
                             quality_kpis=selected_quality_kpis(),
                         )

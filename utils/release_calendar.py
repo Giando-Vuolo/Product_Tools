@@ -488,3 +488,44 @@ def prod_deploy_info(events: pd.DataFrame, version: str) -> dict:
             descriptions.append(d)
     return {"date": prod.iloc[0]["Start"], "title": " / ".join(dict.fromkeys(prod["Summary"])),
             "description": "\n\n".join(descriptions)}
+
+
+def target_next_releases(calendar: Calendar, today: Optional[date] = None) -> pd.DataFrame:
+    """Map upcoming Prod Deploys and descriptions to the Sprint Review table."""
+    events = events_dataframe(calendar)
+    releases = releases_dataframe(events, today)
+    cutoff = pd.Timestamp(today or date.today()) + pd.Timedelta(days=1)
+    upcoming = releases[releases["Prod Deploy"].notna() & (releases["Prod Deploy"] >= cutoff)]
+    upcoming = upcoming.sort_values(["Prod Deploy", "Version"], kind="stable")
+    return pd.DataFrame([
+        {"Version": row["Version"], "Target Date": row["Prod Deploy"].strftime("%Y-%m-%d"),
+         "Comments": prod_deploy_info(events, row["Version"])["description"]}
+        for _, row in upcoming.iterrows()
+    ], columns=["Version", "Target Date", "Comments"])
+
+
+def merge_target_next_releases(existing: pd.DataFrame, incoming: pd.DataFrame) -> pd.DataFrame:
+    """Add calendar releases and fill empty fields without overwriting existing entries."""
+    columns = ["Version", "Target Date", "Comments"]
+    result = existing.copy() if existing is not None else pd.DataFrame(columns=columns)
+    for column in columns:
+        if column not in result.columns:
+            result[column] = ""
+        result[column] = result[column].astype(object).where(result[column].notna(), "")
+    result = result.reset_index(drop=True)
+    versions = {str(value).strip().removeprefix("v").casefold(): index
+                for index, value in enumerate(result["Version"]) if str(value).strip()}
+    for _, row in incoming.iterrows():
+        version = str(row["Version"]).strip()
+        key = version.removeprefix("v").casefold()
+        if key in versions:
+            index = versions[key]
+            for column in ("Target Date", "Comments"):
+                if not str(result.at[index, column]).strip():
+                    result.at[index, column] = row[column]
+        else:
+            new_row = {column: "" for column in result.columns}
+            new_row.update({column: row[column] for column in columns})
+            result = pd.concat([result, pd.DataFrame([new_row])], ignore_index=True)
+            versions[key] = len(result) - 1
+    return result

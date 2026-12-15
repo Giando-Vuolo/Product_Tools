@@ -80,5 +80,70 @@ class FindingsByStageTests(unittest.TestCase):
                 sh.fetch_findings_by_stage()
 
 
+class DeduplicatedFindingsTests(unittest.TestCase):
+    @staticmethod
+    def finding(cve_id, purls, severity="HIGH", stages=("prod", "prelive"), component="service-a"):
+        return {"cve_id": cve_id, "purl": purls, "severity": severity, "stages": list(stages),
+                "component_ref": component}
+
+    def fetch(self, pages, stages="PROD,PRELIVE"):
+        with mock.patch.dict(os.environ, {**ENV, "SBOM_STAGES": stages}, clear=True), \
+                mock.patch.object(sh.requests, "get", side_effect=pages):
+            return sh.fetch_deduplicated_findings_by_stage()
+
+    def test_deduplicates_across_services_pages_and_stages(self):
+        package = "pkg:maven/example/library@1.0"
+        first = self.finding("CVE-1", [package])
+        duplicate = self.finding("cve-1", [package], stages=("prod", "prod", "prelive"), component="service-b")
+        version = self.finding("CVE-1", ["pkg:maven/example/library@2.0"], stages=("prod",))
+        other_cve = self.finding("CVE-2", [package], severity="CRITICAL", stages=("prelive",))
+        multi = self.finding("CVE-3", ["pkg:maven/example/first@1.0", "pkg:maven/example/second@1.0"],
+                             severity="LOW", stages=("prod",))
+        result = self.fetch([cves_response([first, version], "page2"), cves_response([duplicate, other_cve, multi])])
+        assert result["missing_stages"] == []
+        assert result["stages"]["PROD"]["high"] == 2
+        assert result["stages"]["PROD"]["low"] == 2
+        assert result["stages"]["PRELIVE"]["high"] == 1
+        assert result["stages"]["PRELIVE"]["critical"] == 1
+        assert result["critical_findings"]["PRELIVE"] == [
+            {"cve_id": "CVE-2", "purl": package, "components": ["service-a"]}]
+        assert result["critical_findings"]["PROD"] == []
+
+    def test_critical_details_deduplicate_and_collect_components_per_stage(self):
+        package = "pkg:maven/example/library@1.0"
+        first = self.finding("CVE-1", [package], severity="CRITICAL", component="service-a")
+        duplicate = self.finding("cve-1", [package], severity="CRITICAL", stages=("prod",), component="service-b")
+        result = self.fetch([cves_response([first], "page2"), cves_response([duplicate])])
+        assert result["critical_findings"]["PROD"] == [
+            {"cve_id": "CVE-1", "purl": package, "components": ["service-a", "service-b"]}]
+        assert result["critical_findings"]["PRELIVE"] == [
+            {"cve_id": "CVE-1", "purl": package, "components": ["service-a"]}]
+
+    def test_absent_stage_is_not_reported_as_zero(self):
+        result = self.fetch([cves_response([self.finding("CVE-1", ["pkg:pypi/example@1"], stages=("prod",))])])
+        assert result["missing_stages"] == ["PRELIVE"]
+        assert "PRELIVE" not in result["stages"]
+
+    def test_missing_identity_invalid_response_and_conflicts_fail_without_partial_counts(self):
+        good = self.finding("CVE-1", ["pkg:pypi/example@1"])
+        cases = [
+            {**good, "purl": []},
+            {**good, "purl": ["pkg:pypi/example"]},
+            {**good, "cve_id": ""},
+            {**good, "stages": [{}]},
+            {**good, "stages": []},
+            {**good, "severity": ""},
+        ]
+        for bad in cases:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.fetch([cves_response([good, bad])])
+        with self.assertRaisesRegex(ValueError, "conflicting severities"):
+            self.fetch([cves_response([good, {**good, "severity": "LOW"}])])
+        with self.assertRaisesRegex(ValueError, "pagination"):
+            self.fetch([cves_response([good], "same"), cves_response([good], "same")])
+        with self.assertRaisesRegex(ValueError, "invalid CVE list"):
+            self.fetch([mock.Mock(status_code=200, json=lambda: {})])
+
+
 if __name__ == "__main__":
     unittest.main()

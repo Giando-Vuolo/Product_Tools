@@ -2,16 +2,21 @@ import pandas as pd
 import requests
 import os
 import re
+from html import escape
 from datetime import datetime, timezone
 import numpy as np
 from html.parser import HTMLParser
 
 import altair as alt
-from utils.sonar_helpers import SONAR_KPIS  # kept: Sonar columns may already exist in the Confluence KPI history
+from utils.sonar_helpers import (SONAR_KPIS, sonar_configured, fetch_sonar_kpis, fetch_sonar_kpi_snapshot,
+                                 fetch_sonar_component_name, format_kpi_value)
+from utils.sbom_helpers import (SBOM_KPI, sbom_configured, sbom_kpis, sbom_kpi_name,
+                                sbom_kpi_label, fetch_deduplicated_findings_by_stage)
 from utils.vanguard_helpers import (KNOWN_ACCOUNT_LABELS, LEGACY_VANGUARD_KPIS, VANGUARD_KPI, vanguard_configured,
                                     vanguard_kpi_label, vanguard_kpi_name, vanguard_kpis)
 
-QUALITY_KPIS = [*SONAR_KPIS.values(), *(vanguard_kpi_name(label) for label in KNOWN_ACCOUNT_LABELS)]
+QUALITY_KPIS = [*SONAR_KPIS.values(), SBOM_KPI, sbom_kpi_name("PROD"), sbom_kpi_name("PRELIVE"),
+                *(vanguard_kpi_name(label) for label in KNOWN_ACCOUNT_LABELS)]
 
 # Item-count KPIs (number of tickets, not story points). Counts come from Jira's sprint report
 # (see fetch_exact_sprint_report), so they match Jira's sprint report and burndown chart.
@@ -45,7 +50,32 @@ def normalize_kpi_header(header):
 
 
 def configured_quality_kpis():
-    return vanguard_kpis() if vanguard_configured() else []
+    return ((list(SONAR_KPIS.values()) if sonar_configured() else [])
+            + (sbom_kpis() if sbom_configured() else [])
+            + (vanguard_kpis() if vanguard_configured() else []))
+
+
+def historical_sonar_kpis(sprint_end):
+    """Fetch Sonar history only when the sprint end date is known."""
+    if not sprint_end:
+        raise ValueError("Sprint end date is unavailable; historical SonarQube values cannot be calculated.")
+    return fetch_sonar_kpis(sprint_end)
+
+
+def historical_sonar_snapshot(sprint_end):
+    if not sprint_end:
+        raise ValueError("Sprint end date is unavailable; historical SonarQube values cannot be calculated.")
+    return fetch_sonar_kpi_snapshot(sprint_end)
+
+
+def is_quality_kpi(name):
+    return name in QUALITY_KPIS or bool(sbom_kpi_label(name)) or bool(vanguard_kpi_label(name))
+
+
+def confluence_quality_allowed(name):
+    """Only production environment KPIs are published; global KPIs remain available."""
+    label = sbom_kpi_label(name) or vanguard_kpi_label(name)
+    return label is None or label.strip().upper() == "PROD"
 
 
 def vanguard_totals(summary):
@@ -131,9 +161,18 @@ def default_sprint_review_kpis():
     catalog = sprint_review_kpi_catalog()
     if raw:
         parsed = []
-        for name in [part.strip() for part in raw.split(',') if part.strip()]:
-            if name in catalog:
-                parsed.append(name)
+        remaining = raw
+        pattern = re.compile(r"^\s*(" + "|".join(re.escape(name) for name in sorted(catalog, key=len, reverse=True))
+                             + r")\s*(?:,|$)")
+        while remaining:
+            match = pattern.match(remaining)
+            if match:
+                parsed.append(match.group(1))
+                remaining = remaining[match.end():]
+            else:
+                _, separator, remaining = remaining.partition(",")
+                if not separator:
+                    break
         if parsed:
             return parsed
     # Jira delivery KPIs plus one Vanguard KPI per configured account (PROD, PRELIVE)
@@ -258,7 +297,7 @@ def calculate_current_sprint_metrics(server, token, auth_type, email, sprint_que
     """Calculate one sprint's KPIs (Jira + enabled quality sources) without the Sprint KPIs page.
 
     Returns (metrics, error, warnings): metrics is None when the sprint could not be calculated.
-    quality_sources is a collection with "vanguard" (SonarQube and SBOM Inventory are no longer KPI sources).
+    quality_sources is a collection containing any of "sonar", "sbom" and "vanguard".
     """
     sprint_query = str(sprint_query or "").strip()
     if not sprint_query:
@@ -279,6 +318,29 @@ def calculate_current_sprint_metrics(server, token, auth_type, email, sprint_que
         warnings.append(f"Committed/Added/Delivered: {res['scope_error']}")
     quality = {}
     sources = set(quality_sources or ())
+    if "sonar" in sources:
+        try:
+            snapshot = historical_sonar_snapshot(res.get("sprint_end"))
+            quality.update({name: format_kpi_value(name, measurement["value"])
+                            for name, measurement in snapshot.items()})
+            metrics["sonar"] = {"dates": {name: measurement.get("date") for name, measurement in snapshot.items()}}
+        except (ValueError, KeyError, TypeError, requests.RequestException) as e:
+            warnings.append(f"SonarQube: {e}")
+        try:
+            metrics.setdefault("sonar", {})["component_name"] = fetch_sonar_component_name()
+        except (ValueError, requests.RequestException) as e:
+            warnings.append(f"SonarQube component name: {e}")
+    if "sbom" in sources:
+        try:
+            sbom = fetch_deduplicated_findings_by_stage()
+            metrics["sbom"] = {"stages": sbom["stages"], "critical_findings": sbom.get("critical_findings"),
+                               "captured_at": datetime.now(timezone.utc)}
+            quality.update({sbom_kpi_name(label): str(sum(counts.values()))
+                            for label, counts in sbom["stages"].items()})
+            if sbom["missing_stages"]:
+                warnings.append(f"SBOM Inventory: stages not found: {', '.join(sbom['missing_stages'])}.")
+        except (ValueError, KeyError, TypeError, requests.RequestException) as e:
+            warnings.append(f"SBOM Inventory: {e}")
     if "vanguard" in sources:
         from utils.vanguard_helpers import fetch_platform_findings_summary
         try:
@@ -957,9 +1019,11 @@ def build_items_chart(df_plot):
     return bars + text_scope + text_scope_total + text_delivered
 
 
-def build_code_quality_chart(df_plot):
+def build_code_quality_chart(df_plot, quality_kpis=None):
     """One small line chart per quality KPI, each with its own scale (smells ~3000, coverage ~90%, issues ~3)."""
-    cols = [c for c in QUALITY_KPIS if c in df_plot.columns]
+    names = ([*QUALITY_KPIS, *(c for c in df_plot.columns if is_quality_kpi(c) and c not in QUALITY_KPIS)]
+             if quality_kpis is None else list(quality_kpis))
+    cols = [c for c in names if c in df_plot.columns]
     df_q = df_plot[["Sprint Display"] + cols].dropna(subset=cols, how="all") if cols else pd.DataFrame()
     if df_q.empty:
         return None
@@ -971,7 +1035,7 @@ def build_code_quality_chart(df_plot):
     )
     text = line.mark_text(baseline="bottom", dy=-6).encode(text=alt.Text("Value:Q", format=",.4~f"))
     return alt.layer(line, text, data=df_q).properties(width=150, height=200).facet(
-        column=alt.Column("Metric:N", title=None, sort=QUALITY_KPIS)
+        column=alt.Column("Metric:N", title=None, sort=names)
     ).resolve_scale(y="independent")
 
 
@@ -1103,7 +1167,7 @@ def generate_and_save_kpi_charts(df_hist):
         saved_files.append((path_items, "items_chart.png"))
 
     # 5. Code Quality Chart (quality columns, only if the table has them)
-    for name in QUALITY_KPIS:
+    for name in [c for c in df_plot.columns if is_quality_kpi(c)]:
         if find_column(df_plot, [name]):
             df_plot[name] = extract_numeric_col(df_plot, [name])
     chart_quality = build_code_quality_chart(df_plot)
@@ -1157,7 +1221,8 @@ def parse_confluence_html_table(html_body):
         headers = [normalize_kpi_header(h) for h in parser.rows[0]]
         data_rows = parser.rows[1:]
         # Pad rows written before the item-count or quality columns existed; drop any other length mismatch for safety
-        valid_rows = [r + [""] * (len(headers) - len(r)) for r in data_rows if len(r) <= len(headers) and all(h in APPENDABLE_KPIS for h in headers[len(r):])]
+        valid_rows = [r + [""] * (len(headers) - len(r)) for r in data_rows if len(r) <= len(headers)
+                      and all(h in APPENDABLE_KPIS or is_quality_kpi(h) for h in headers[len(r):])]
         return pd.DataFrame(valid_rows, columns=headers)
     except Exception:
         return None
@@ -1210,7 +1275,8 @@ def find_confluence_page(base_url, headers, auth, space_key, page_title, attempt
 
 
 def publish_kpis_to_confluence(server_url, auth_type, token, email, space_key, page_title, sprint_val, sprint_name, metrics,
-                               replace_existing=False, upload_charts=True, quality_kpis=None):
+                               replace_existing=False, upload_charts=True, quality_kpis=None,
+                               preserve_existing_quality=False):
     if not server_url or not token or not space_key or not page_title:
         raise Exception("Required configuration fields (URL, Token, Space Key, Page Title) cannot be empty.")
         
@@ -1232,13 +1298,24 @@ def publish_kpis_to_confluence(server_url, auth_type, token, email, space_key, p
     header_parser.feed(current_body)
     existing_headers = [normalize_kpi_header(h) for h in header_parser.rows[0]] if header_parser.rows else []
     # quality_kpis: the quality columns this publish may add (default: every configured source)
-    new_quality = configured_quality_kpis() if quality_kpis is None else list(quality_kpis)
+    new_quality = [name for name in (configured_quality_kpis() if quality_kpis is None else quality_kpis)
+                   if confluence_quality_allowed(name)]
     added_columns = [name for name in ITEM_KPIS + new_quality if name not in existing_headers]
-    extra_columns = [h for h in existing_headers if h in APPENDABLE_KPIS] + added_columns
-    quality_columns = [c for c in extra_columns if c in QUALITY_KPIS]
+    extra_columns = [h for h in existing_headers if h in APPENDABLE_KPIS or is_quality_kpi(h)] + added_columns
+    quality_columns = [c for c in extra_columns if is_quality_kpi(c)]
     item_values = metrics.get("items", {})
     legacy_values = {legacy: item_values.get(name, "") for legacy, name in zip(LEGACY_SCOPE_KPIS, ITEM_KPIS)}
-    extra_values = {**item_values, **legacy_values, **metrics.get("quality", {})}
+    extra_values = {**item_values, **legacy_values,
+                    **{name: value for name, value in metrics.get("quality", {}).items()
+                       if confluence_quality_allowed(name)}}
+    if replace_existing and preserve_existing_quality:
+        names = {str(name).strip() for name in (display_sprint, sprint_val) if name}
+        for row in header_parser.rows[1:]:
+            if names.intersection(cell.strip() for cell in row[:2]):
+                for header, value in zip(existing_headers, row):
+                    if is_quality_kpi(header) and header not in extra_values:
+                        extra_values[header] = escape(value)
+                break
     quality_th = "".join(f"<th>{name}</th>" for name in added_columns)
     quality_td = "".join(f"<td>{extra_values.get(name, '')}</td>" for name in extra_columns)
     quality_cols = "<col/>" * len(added_columns)
@@ -1356,7 +1433,7 @@ def publish_kpis_to_confluence(server_url, auth_type, token, email, space_key, p
     """
 
     quality_image_markup = """
-    <p><strong>Vanguard Findings Evolution (PROD)</strong></p>
+    <p><strong>Quality and Security KPI Evolution</strong></p>
     <ac:image ac:original-height="250" ac:original-width="560">
         <ri:attachment ri:filename="code_quality_chart.png" />
     </ac:image>
@@ -1392,6 +1469,8 @@ def publish_kpis_to_confluence(server_url, auth_type, token, email, space_key, p
         new_body = re.sub(r'\s*<p><strong>Historical KPI Evolution</strong></p>.*?</table>', '', new_body, flags=re.DOTALL)
         # The separate "Sprint Scope Evolution" section is superseded by the items chart in Historical KPI Evolution
         new_body = re.sub(r'(<br/>)?\s*<p><strong>Sprint Scope Evolution \(Issues\)</strong></p>.*?</ac:image>', '', new_body, flags=re.DOTALL)
+        if any(c in SONAR_KPIS.values() or c == SBOM_KPI or sbom_kpi_label(c) for c in quality_columns):
+            new_body = new_body.replace("Vanguard Findings Evolution (PROD)", "Quality and Security KPI Evolution")
         new_body = new_body.strip() + "<br/>" + image_markup
         
         if quality_columns and "code_quality_chart.png" not in new_body:
@@ -1439,6 +1518,8 @@ def publish_kpis_to_confluence(server_url, auth_type, token, email, space_key, p
     df_hist = parse_confluence_html_table(new_body) if upload_charts else None
     if df_hist is not None:
         try:
+            df_hist = df_hist.drop(columns=[name for name in df_hist.columns
+                                           if not confluence_quality_allowed(name)])
             saved_files = generate_and_save_kpi_charts(df_hist)
             for temp_path, target_filename in saved_files:
                 try:

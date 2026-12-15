@@ -51,6 +51,20 @@ class DefaultSelectionTests(unittest.TestCase):
     def test_legacy_env_name_is_supported(self):
         self.assertEqual(self._defaults({"DEFAULT_INCLUDE_SPRINT_KPIS": "Releases"}), ["Releases"])
 
+    def test_env_override_accepts_kpi_names_containing_commas(self):
+        names = ["Dependencies Findings, SBOM PROD", "Open findings, Vanguard PRELIVE"]
+        defaults = self._defaults({"DEFAULT_INCLUDED_SPRINT_KPIS": ", ".join(names)}, names)
+        self.assertEqual(defaults, names)
+
+    def test_requested_quality_defaults_keep_order_and_exclude_unconfigured_sources(self):
+        names = ["Open findings, Vanguard PROD", "Open findings, Vanguard PRELIVE", "Code Smells",
+                 "Security Issues", "Coverage %", "Dependencies Findings, SBOM PROD",
+                 "Dependencies Findings, SBOM PRELIVE"]
+        env = {"DEFAULT_INCLUDED_SPRINT_KPIS": ", ".join(names)}
+        self.assertEqual(self._defaults(env, names), names)
+        configured = names[:1] + names[2:5] + names[5:6]
+        self.assertEqual(self._defaults(env, configured), configured)
+
     def test_env_with_only_unknown_names_falls_back_to_builtin(self):
         defaults = self._defaults({"DEFAULT_INCLUDED_SPRINT_KPIS": "nope, nada", "VANGUARD_ACCOUNTS": "PROD,PRELIVE"},
                                   ["Open findings, Vanguard PROD", "Open findings, Vanguard PRELIVE"])
