@@ -1,12 +1,14 @@
 """Releases → Release Calendar: read-only view of the Confluence Team Calendar (ICS subscription)."""
 import os
 from datetime import date, datetime, timedelta
+from urllib.parse import urlsplit
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
-from dotenv import load_dotenv
+from dotenv import load_dotenv, set_key
 
+from utils.access import is_remote_request
 from utils import release_calendar as rc
 from utils import release_calendar_api as rca
 from utils import release_calendar_edit as rce
@@ -35,6 +37,46 @@ EDIT_STATE_KEY = "release_calendar_edit"
 st.title("🗓️ Release Calendar")
 st.caption("Read-only view of the Confluence release calendar (ICS subscription). "
            "Data is downloaded only when you click Load calendar.")
+
+
+def save_subscription_link():
+    subscription = st.session_state.rc_subscription_input.strip()
+    st.session_state.rc_subscription_input = ""
+    if is_remote_request(dict(st.context.headers)):
+        st.session_state.rc_subscription_error = "Calendar configuration can only be changed from the host machine."
+        return
+    try:
+        parsed = urlsplit(subscription)
+        valid_url = (parsed.scheme in ("http", "https") and bool(parsed.hostname)
+                     and not parsed.username and not parsed.password
+                     and not any(char in subscription for char in "\r\n"))
+    except ValueError:
+        valid_url = False
+    if not valid_url:
+        st.session_state.rc_subscription_error = "Enter a valid HTTP or HTTPS subscription URL without embedded credentials."
+        return
+    try:
+        set_key(".env", rc.ENV_ICS_URL, subscription)
+    except OSError as exc:
+        st.session_state.rc_subscription_error = f"Could not save the calendar link: {exc}"
+        return
+    os.environ[rc.ENV_ICS_URL] = subscription
+    st.session_state.release_calendar_ics_url = subscription
+    st.session_state.pop("rc_subscription_error", None)
+    for key in (STATE_KEY, JIRA_STATE_KEY, EDIT_STATE_KEY):
+        st.session_state.pop(key, None)
+
+
+if not is_remote_request(dict(st.context.headers)):
+    with st.expander("Configure private calendar subscription", expanded=not bool(ICS_URL)):
+        st.caption("In Confluence, open the calendar → ⋯ → Subscribe and copy the .ics link. "
+                   "The link is stored privately in the local .env file.")
+        with st.form("rc_subscription_form", clear_on_submit=True):
+            st.text_input("Release Calendar ICS URL (private)", type="password",
+                          key="rc_subscription_input", placeholder="Leave empty to keep the current link")
+            st.form_submit_button("Save calendar link", on_click=save_subscription_link)
+        if st.session_state.get("rc_subscription_error"):
+            st.error(st.session_state.rc_subscription_error)
 
 if not ICS_URL:
     st.error("Release Calendar not configured. Add the Confluence calendar's .ics link in "

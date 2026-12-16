@@ -17,12 +17,15 @@ from reportlab.graphics.shapes import Drawing, Line, PolyLine
 from PIL import Image as PILImage
 from utils.kpi_helpers import sprint_kpi_summary_df
 from utils.vanguard_helpers import vanguard_kpi_name
+from utils.sbom_helpers import sbom_kpi_label
+from utils.sonar_helpers import SONAR_KPIS
 from utils.pdf_helpers import (
     SmartKeepTogether, hex_to_reportlab_color, convert_markdown_to_pdf_rich_text,
     split_bugs_and_topics, sort_items_by_label_priority, get_team_label, get_custom_label, sort_items_by_type_and_epic,
     draw_background_landscape, NumberedCanvas, build_demos_pdf_block, build_next_releases_pdf_block,
     format_status_with_emoji, build_custom_extra_table_pdf_block, get_arrow_drawing, get_jira_link_paragraph,
-    extract_numeric_version, build_vanguard_sections_pdf_block, vanguard_accounts
+    extract_numeric_version, build_vanguard_sections_pdf_block, build_sbom_cards_pdf_block,
+    build_sonar_card_pdf_block, vanguard_accounts
 )
 
 
@@ -513,21 +516,32 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
         # Vanguard findings are drawn as one section per account (card + its Musts) instead of as table rows
         vanguard_kpi_names = {vanguard_kpi_name(label): label for label in vanguard_accounts(metrics.get("vanguard"))}
         vanguard_labels = [label for name, label in vanguard_kpi_names.items() if name in selected_kpis]
-        table_kpis = [name for name in selected_kpis if name not in vanguard_kpi_names]
+        sbom_names = {name: sbom_kpi_label(name) for name in selected_kpis
+                      if sbom_kpi_label(name)}
+        sonar_names = [name for name in selected_kpis if name in SONAR_KPIS.values()]
+        table_kpis = [name for name in selected_kpis
+                      if name not in vanguard_kpi_names and name not in sbom_names and name not in sonar_names]
         kpi_df = sprint_kpi_summary_df(table_kpis, metrics)
         summary_title = [Paragraph("Sprint KPI Summary:", section_title_style), Spacer(1, 10)]
         kpi_blocks = (build_custom_extra_table_pdf_block(kpi_df, primary_color, styles, is_landscape=True)
                       if not kpi_df.empty else [])
-        vanguard_title = [Paragraph("Vanguard findings:", section_title_style), Spacer(1, 10)]
-        # Without table rows the section title travels with the first Vanguard card instead of standing alone
+        quality = metrics.get("quality") or {}
+        sonar_card = build_sonar_card_pdf_block(
+            [(name, quality.get(name)) for name in sonar_names], lead=() if kpi_blocks else summary_title,
+            metadata=metrics.get("sonar"))
+        sbom_cards = build_sbom_cards_pdf_block(
+            metrics.get("sbom"), list(sbom_names.values()), lead=() if kpi_blocks or sonar_card else summary_title,
+            totals={label: quality.get(name) for name, label in sbom_names.items()})
         vanguard_cards = build_vanguard_sections_pdf_block(
-            metrics.get("vanguard"), vanguard_labels, lead=vanguard_title if kpi_blocks else summary_title + vanguard_title)
-        if kpi_blocks or vanguard_cards:
+            metrics.get("vanguard"), vanguard_labels, lead=() if kpi_blocks or sonar_card or sbom_cards else summary_title)
+        if kpi_blocks or sonar_card or sbom_cards or vanguard_cards:
             story.append(PageBreak())
             if kpi_blocks:
                 story.append(SmartKeepTogether(summary_title + kpi_blocks))
-                if vanguard_cards:
+                if sonar_card or sbom_cards or vanguard_cards:
                     story.append(Spacer(1, 10))
+            story.extend(sonar_card)
+            story.extend(sbom_cards)
             story.extend(vanguard_cards)
             story.append(Spacer(1, 12))
 
@@ -669,4 +683,3 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
 
 
 # ---------------------------------------------------------
-

@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
 import logging
+from datetime import datetime
 
 logger = logging.getLogger(__name__)
 from utils.persistence import (
@@ -14,9 +15,12 @@ from utils.jira_helpers import (
 )
 from utils.sprint_review_jira import fetch_sprint_review_dataset, selected_issue_types, JiraFetchError
 from utils.kpi_helpers import (
-    default_sprint_review_kpis, SPRINT_REVIEW_KPI_OPTIONS, sprint_kpi_summary_df, calculate_current_sprint_metrics,
+    default_sprint_review_kpis, sprint_review_kpi_catalog, sprint_kpi_summary_df, calculate_current_sprint_metrics,
 )
 from utils.vanguard_helpers import vanguard_configured
+from utils.sonar_helpers import sonar_configured
+from utils.sbom_helpers import sbom_configured
+from utils import release_calendar as rc
 from utils.stepper import render_stepper
 import requests
 import os
@@ -100,7 +104,8 @@ def loaded_rows(df):
     return 0 if df is None else len(df)
 
 
-_KPI_SOURCE_CONFIGURED = {"jira": lambda: True, "vanguard": vanguard_configured}
+_KPI_SOURCE_CONFIGURED = {"jira": lambda: True, "sonar": sonar_configured,
+                          "sbom": sbom_configured, "vanguard": vanguard_configured}
 
 
 def kpi_source_enabled(key):
@@ -299,10 +304,41 @@ def sync_next_release_changes():
     st.session_state.next_release_df = df
     save_sprint_review_shared()
 
+
+def load_calendar_releases(refresh=False):
+    """Import future release dates and descriptions without replacing manual edits."""
+    data = st.session_state.get("release_calendar_data")
+    try:
+        if refresh or not data or not data.get("calendar"):
+            url = os.getenv(rc.ENV_ICS_URL, "").strip()
+            if not url:
+                st.session_state.sr_calendar_error = (
+                    "Configure the Release Calendar subscription URL to import upcoming releases.")
+                return
+            text = rc.fetch_ics(url, os.getenv("CONFLUENCE_API_TOKEN", ""),
+                                os.getenv("JIRA_AUTH_METHOD", ""), os.getenv("JIRA_EMAIL", ""))
+            calendar = rc.parse_ics(text)
+            data = {"calendar": calendar, "loaded_at": datetime.now()}
+            st.session_state.release_calendar_data = data
+        else:
+            calendar = data["calendar"]
+        incoming = rc.target_next_releases(calendar)
+        merged = rc.merge_target_next_releases(st.session_state.next_release_df, incoming)
+        if not merged.equals(st.session_state.next_release_df):
+            save_df_to_csv(merged, "sprint_review_next_release.csv")
+            st.session_state.next_release_df = merged
+            st.session_state.sprint_review_last_sync = get_last_mtime(SPR_FILES)
+            st.session_state.pop("next_release_editor", None)
+        st.session_state.sr_calendar_error = ""
+        st.session_state.sr_calendar_imported_at = data.get("loaded_at") if data else None
+    except (rc.CalendarError, OSError) as exc:
+        st.session_state.sr_calendar_error = f"Could not import Release Calendar: {exc}"
+
 # ---------------------------------------------------------
 # 1. Environment Loading & Session Setup
 # ---------------------------------------------------------
 load_dotenv(override=True)
+SPRINT_REVIEW_KPI_OPTIONS = sprint_review_kpi_catalog()
 
 # Item types preselected for ingestion: the same defaults as Sprint KPIs
 DEFAULT_INCLUDED_TYPES = ["User Story", "Task", "Improvement", "Bug"]
@@ -398,13 +434,9 @@ if 'filename_sr' not in st.session_state:
 if 'filename_rn' not in st.session_state:
     st.session_state.filename_rn = default_filename_rn
 if 'next_release_df' not in st.session_state:
-    st.session_state.next_release_df = pd.DataFrame([
-        {
-            "Version": "v1.3.0",
-            "Target Date": "2026-06-15",
-            "Comments": "Major central dashboard UI redesign, EKS migration, and compliance preparations."
-        }
-    ])
+    saved_releases = load_df_from_csv("sprint_review_next_release.csv")
+    st.session_state.next_release_df = (saved_releases if saved_releases is not None
+                                        else pd.DataFrame(columns=["Version", "Target Date", "Comments"]))
 if 'primary_color' not in st.session_state or st.session_state.get('prev_env_color') != default_primary_color:
     st.session_state.primary_color = default_primary_color
     st.session_state.prev_env_color = default_primary_color
@@ -1201,7 +1233,7 @@ if st.session_state.active_tab == "🔌 Ingestion":
                 kpi_sprint,
                 selected_types,
                 jira_enabled=kpi_source_enabled("jira"),
-                quality_sources=[key for key in ("vanguard",) if kpi_source_enabled(key)],
+                quality_sources=[key for key in ("sonar", "sbom", "vanguard") if kpi_source_enabled(key)],
             )
         if kpi_error:
             st.error(f"❌ Could not calculate the sprint KPIs: {kpi_error}")
@@ -2189,7 +2221,18 @@ elif st.session_state.active_tab == "🎨 Branding":
             
         # Target Next Releases Data Editor (NEW requested table!)
         st.markdown("**Target Next Releases**")
-        st.write("Add and plan upcoming product target versions below:")
+        calendar_data = st.session_state.get("release_calendar_data") or {}
+        loaded_at = calendar_data.get("loaded_at")
+        if (not st.session_state.get("sr_calendar_import_attempted")
+                or (loaded_at and loaded_at != st.session_state.get("sr_calendar_imported_at"))):
+            st.session_state.sr_calendar_import_attempted = True
+            load_calendar_releases()
+        if st.button("Refresh releases from calendar", key="sr_refresh_calendar_releases"):
+            load_calendar_releases(refresh=True)
+        if st.session_state.get("sr_calendar_error"):
+            st.warning(st.session_state.sr_calendar_error)
+        st.caption("Prod Deploy dates from tomorrow onward and their calendar descriptions are imported. "
+                   "Existing entries and edits are preserved.")
         st.data_editor(
             st.session_state.next_release_df,
             num_rows="dynamic",

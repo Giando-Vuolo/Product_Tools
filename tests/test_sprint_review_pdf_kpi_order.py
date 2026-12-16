@@ -88,11 +88,67 @@ def _vanguard_config(selection):
 
 def test_vanguard_is_drawn_as_account_card_after_the_kpi_table():
     text = _pdf_text(_vanguard_config(["Committed", "Open findings, Vanguard PROD"]))
-    assert text.index("Sprint KPI Summary:") < text.index("Vanguard findings:") < text.index("Outlook:")
+    assert text.index("Sprint KPI Summary:") < text.index("Vanguard · PROD") < text.index("Outlook:")
+    assert "Vanguard findings:" not in text
     assert "Vanguard · PROD" in text and "Open findings" in text
     assert "Must 2" in text and "Should 62" in text and "Could 1" in text
     # The card replaces the table rows: the KPI name and its indented breakdown are no longer repeated there
     assert "Must / Should / Could" not in text
+
+
+def test_sonar_and_sbom_metrics_coexist_with_vanguard_card():
+    config = _vanguard_config(["Coverage %", "Dependencies Findings, SBOM PROD",
+                               "Dependencies Findings, SBOM PRELIVE", "Open findings, Vanguard PROD"])
+    config["current_sprint_metrics"]["quality"].update(
+        {"Coverage %": "91.2%", "Dependencies Findings, SBOM PROD": "3", "Dependencies Findings, SBOM PRELIVE": "5"})
+    config["current_sprint_metrics"]["sbom"] = {"stages": {
+        "PROD": {"critical": 1, "high": 2, "medium": 0, "low": 0},
+        "PRELIVE": {"critical": 0, "high": 1, "medium": 3, "low": 1}}}
+    text = _pdf_text(config)
+    assert "Coverage %" in text and "91.2%" in text
+    assert "SonarQube" in text
+    assert "SBOM · PROD" in text and "SBOM · PRELIVE" in text
+    assert "Critical 1" in text and "Medium 3" in text
+    assert "Vanguard · PROD" in text and "Must 2" in text
+
+
+def test_sonar_only_shows_selected_metrics_and_missing_values():
+    config = _vanguard_config(["Code Smells", "Coverage %", "Security Issues"])
+    config["current_sprint_metrics"]["quality"] = {"Code Smells": "12", "Coverage %": "91.2%"}
+    config["current_sprint_metrics"]["sonar"] = {
+        "component_name": "Example Service",
+        "dates": {"Code Smells": "2026-11-12T10:30:00+0100", "Coverage %": "2026-11-13T10:30:00+0100"}}
+    text = _pdf_text(config)
+    assert "Sprint KPI Summary:" in text and "SonarQube" in text
+    assert "Code Smells" in text and "12" in text
+    assert "Coverage %" in text and "91.2%" in text
+    assert "Security Issues" in text and "N/A" in text
+    assert "Service: Example Service" in text
+    assert "Analysis: 2026-11-12" in text and "Analysis: 2026-11-13" in text
+    assert "Analysis: unavailable" in text
+    assert "Vanguard · PROD" not in text
+
+
+def test_sonar_card_respects_individual_selection():
+    config = _vanguard_config(["Coverage %"])
+    config["current_sprint_metrics"]["quality"] = {"Code Smells": "12", "Coverage %": "0.0%", "Security Issues": "3"}
+    text = _pdf_text(config)
+    assert "SonarQube" in text and "Coverage %" in text and "0.0%" in text
+    assert "Code Smells" not in text and "Security Issues" not in text
+    assert "Service: unavailable" in text and "Analysis: unavailable" in text
+
+
+def test_sonar_long_service_name_wraps_inside_card():
+    from reportlab.graphics.shapes import String
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    name = "Very long service " * 12 + "x" * 150
+    block = pdf_helpers.build_sonar_card_pdf_block([("Coverage %", "90%")], metadata={"component_name": name})
+    drawing = block[0]._content[0]
+    lines = [item for item in drawing.contents if isinstance(item, String) and item.y < drawing.height - 92]
+    assert len(lines) > 1
+    assert all(item.x + stringWidth(item.text, item.fontName, item.fontSize) <= drawing.width - 14 for item in lines)
+    assert "".join(item.text.replace(" ", "") for item in lines) == ("Service:" + name.replace(" ", ""))
 
 
 def test_vanguard_card_only_when_the_kpi_is_selected():
@@ -109,7 +165,7 @@ def test_metrics_without_per_account_data_still_draw_one_card():
     config = _vanguard_config(["Open findings, Vanguard PROD"])
     config["current_sprint_metrics"]["vanguard"] = {k: v for k, v in VANGUARD.items() if k != "accounts"}
     text = _pdf_text(config)
-    assert "Vanguard findings:" in text and "Vanguard · PROD" in text and "Must 2" in text
+    assert "Vanguard findings:" not in text and "Vanguard · PROD" in text and "Must 2" in text
 
 
 def test_without_any_vanguard_data_nothing_is_drawn():
@@ -173,7 +229,78 @@ def test_prod_and_prelive_share_the_page_with_one_must_column_each():
 
 def test_two_accounts_fit_one_page_so_the_section_has_no_extra_page():
     config = _two_accounts_config(BOTH)
-    assert "Vanguard findings:" in _page_texts(config)[2] and "PRELIVE · Must findings" in _page_texts(config)[2]
+    assert "Vanguard · PROD" in _page_texts(config)[2] and "PRELIVE · Must findings" in _page_texts(config)[2]
+
+
+def test_sbom_only_and_single_selected_stage():
+    config = _vanguard_config(["Dependencies Findings, SBOM PRELIVE"])
+    config["current_sprint_metrics"]["quality"] = {"Dependencies Findings, SBOM PRELIVE": "0"}
+    config["current_sprint_metrics"]["sbom"] = {"stages": {
+        "PROD": {"critical": 2}, "PRELIVE": {"critical": 0, "high": 0, "medium": 0, "low": 0}}}
+    text = _pdf_text(config)
+    assert "Sprint KPI Summary:" in text and "SBOM · PRELIVE" in text
+    assert "SBOM · PROD" not in text and "Vanguard · PROD" not in text
+    assert "Critical 0" in text
+
+
+def test_sbom_critical_findings_render_by_selected_environment():
+    config = _vanguard_config(["Dependencies Findings, SBOM PROD", "Dependencies Findings, SBOM PRELIVE"])
+    config["current_sprint_metrics"]["sbom"] = {
+        "stages": {"PROD": {"critical": 1}, "PRELIVE": {"critical": 0}},
+        "critical_findings": {"PROD": [{"cve_id": "CVE-2026-1234", "purl": "pkg:pypi/example@1.0",
+                                        "components": ["service-a", "service-b"]}], "PRELIVE": []}}
+    text = _pdf_text(config)
+    assert "PROD · Critical findings (1)" in text and "PRELIVE · Critical findings (0)" in text
+    assert "CVE-2026-1234" in text and "pkg:pypi/example@1.0" in text
+    assert "service-a, service-b" in text and "No critical findings." in text
+    config["sprint_kpi_selection"] = ["Dependencies Findings, SBOM PRELIVE"]
+    text = _pdf_text(config)
+    assert "PRELIVE · Critical findings (0)" in text and "CVE-2026-1234" not in text
+
+
+def test_sbom_critical_details_missing_and_list_limit():
+    config = _vanguard_config(["Dependencies Findings, SBOM PROD"])
+    config["current_sprint_metrics"]["sbom"] = {"stages": {"PROD": {"critical": 1}}}
+    text = _pdf_text(config)
+    assert "PROD · Critical findings (1)" in text
+    assert "Critical finding details unavailable; recalculate KPIs." in text
+    config["current_sprint_metrics"]["sbom"] = {
+        "stages": {"PROD": {"critical": 10}},
+        "critical_findings": {"PROD": [{"cve_id": f"CVE-{i}", "purl": "pkg:pypi/example@1", "components": []}
+                                       for i in range(10)]}}
+    text = _pdf_text(config)
+    assert "CVE-7" in text and "CVE-8" not in text
+    assert "+ 2 more critical findings in SBOM." in text
+
+
+def test_sbom_critical_two_columns_limit_and_unknown_stage():
+    config = _vanguard_config(["Dependencies Findings, SBOM PROD", "Dependencies Findings, SBOM PRELIVE"])
+    config["current_sprint_metrics"]["sbom"] = {
+        "stages": {"PROD": {"critical": 6}},
+        "critical_findings": {"PROD": [{"cve_id": f"CVE-{i}", "purl": "pkg:pypi/example@1", "components": []}
+                                       for i in range(6)]}}
+    text = _pdf_text(config)
+    assert "PROD · Critical findings (6)" in text and "PRELIVE · Critical findings (N/A)" in text
+    assert "CVE-3" in text and "CVE-4" not in text
+    assert "+ 2 more critical findings in SBOM." in text
+    assert "No critical findings." not in text
+
+
+def test_sbom_old_metrics_remain_visible_without_breakdown():
+    config = _vanguard_config(["Dependencies Findings, SBOM PROD"])
+    config["current_sprint_metrics"]["quality"] = {"Dependencies Findings, SBOM PROD": "7"}
+    text = _pdf_text(config)
+    assert "SBOM · PROD" in text and "7" in text
+    assert "Severity breakdown unavailable; recalculate KPIs." in text
+    assert "Dependencies Findings, SBOM PROD" not in text
+
+
+def test_missing_sbom_value_shows_unavailable_card_without_fabricated_zero():
+    config = _vanguard_config(["Dependencies Findings, SBOM PRELIVE"])
+    config["current_sprint_metrics"]["quality"] = {}
+    text = _pdf_text(config)
+    assert "SBOM · PRELIVE" in text and "N/A" in text
+    assert "Severity breakdown unavailable; recalculate KPIs." in text
 
 
 def _page_texts(config):
