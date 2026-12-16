@@ -24,5 +24,4 @@ jobs:
       - name: Dependency CVE audit
         run: pip-audit -r requirements.txt
       - name: Tests
-        run: pytest --cov=utils --cov-branch --cov-report=term-missing
-
+        run: pytest --cov=utils --cov=api --cov-branch --cov-report=term-missing

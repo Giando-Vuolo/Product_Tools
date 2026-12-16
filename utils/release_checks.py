@@ -18,6 +18,7 @@ APPROVAL_FIELD = "customfield_14202"
 APPROVAL_READY = "Ready to release"
 DOC_TABLE_FIELD = "customfield_25263"
 NOT_RELEVANT_FIX_VERSION = "DIGI:HUB Not release relevant"
+NOT_RELEVANT_WINDOW_DAYS = 90
 FIX_VERSION_RE = re.compile(r"^DIGITAL:HUB \d+\.\d+\.\d+$")
 CHECKED_ISSUE_TYPES = ("Bug", "Improvement", "Story", "Task")
 

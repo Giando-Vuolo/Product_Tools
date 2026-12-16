@@ -15,6 +15,8 @@ from utils.vanguard_helpers import check_vanguard_connection
 from utils.access import is_remote_request, check_access_password
 from utils.connection_checks import check_jira_connection, check_confluence_connection
 from utils.stepper import inject_stepper_css, active_step_html, step_label
+from utils.agent_approval_ui import render_agent_approvals
+from utils.agent_api_client import check_api_connection
 
 # Load environment variables
 load_dotenv(override=True)
@@ -239,17 +241,9 @@ if "jira_connection_status" not in st.session_state:
             st.session_state.ollama_connection_msg = f"Connection Failed ({e})"
 
     # Test API Connection
-    try:
-        api_resp = requests.get(f"{LOCAL_API_URL}/openapi.json", timeout=2)
-        if api_resp.status_code == 200:
-            st.session_state.api_connection_status = "Success"
-            st.session_state.api_connection_msg = "Connected"
-        else:
-            st.session_state.api_connection_status = "Failed"
-            st.session_state.api_connection_msg = f"HTTP {api_resp.status_code}"
-    except Exception:
-        st.session_state.api_connection_status = "Failed"
-        st.session_state.api_connection_msg = "Offline"
+    api_ok, api_msg = check_api_connection(LOCAL_API_URL, os.getenv("API_KEY", ""))
+    st.session_state.api_connection_status = "Success" if api_ok else "Failed"
+    st.session_state.api_connection_msg = api_msg
 
     # Test quality integrations (only those fully configured)
     check_quality_integrations(quality_integration_args(), skip_unconfigured=True)
@@ -653,6 +647,9 @@ def show_configuration():
         st.info("🔒 Integration settings can only be viewed or changed from the host machine (http://localhost:8501).")
         return
 
+    render_agent_approvals(IS_REMOTE)
+    st.markdown("---")
+
     col_jserv, col_jtok = st.columns(2)
     with col_jserv:
         srv_in = st.text_input("Jira Server Base URL:", value=st.session_state.jira_server, key="central_jira_server")
@@ -866,20 +863,13 @@ def show_configuration():
 
         # 4. Test Local API Connection
         with st.spinner("Testing Local API Connection..."):
-            try:
-                api_resp = requests.get(f"{LOCAL_API_URL}/openapi.json", timeout=2)
-                if api_resp.status_code == 200:
-                    st.session_state.api_connection_status = "Success"
-                    st.session_state.api_connection_msg = "Connected"
-                    st.success("�� **Local API Connection Successful!**")
-                else:
-                    st.session_state.api_connection_status = "Failed"
-                    st.session_state.api_connection_msg = f"HTTP {api_resp.status_code}"
-                    st.error(f"❌ **Local API Connection Failed (HTTP {api_resp.status_code})**")
-            except Exception:
-                st.session_state.api_connection_status = "Failed"
-                st.session_state.api_connection_msg = "Offline"
-                st.error(f"❌ **Local API Connection Failed**: Could not connect to {LOCAL_API_URL}.")
+            api_ok, api_msg = check_api_connection(LOCAL_API_URL, os.getenv("API_KEY", ""))
+            st.session_state.api_connection_status = "Success" if api_ok else "Failed"
+            st.session_state.api_connection_msg = api_msg
+            if api_ok:
+                st.success(f"✅ **Local API Connection Successful!** {api_msg}.")
+            else:
+                st.error(f"❌ **Local API Connection Failed:** {api_msg}.")
 
         # Test the configured quality integrations
         with st.spinner("Testing quality and security connections..."):

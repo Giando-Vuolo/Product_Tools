@@ -64,7 +64,8 @@ def build_sprint_jql(query_val: str, is_sprint: bool, only_unresolved: bool,
     if not is_sprint:
         return query_val
     query_val = str(query_val).strip()
-    jql = f"sprint = {query_val}" if query_val.isdigit() else f"sprint = '{query_val}'"
+    escaped = query_val.replace("\\", "\\\\").replace("'", "\\'")
+    jql = f"sprint = {query_val}" if query_val.isdigit() else f"sprint = '{escaped}'"
     if only_unresolved:
         jql += " AND resolution is empty"
     types = list(issue_types)
@@ -176,7 +177,8 @@ def _resolve_epic_summaries(rows: list[dict], url: str, headers: dict, auth) -> 
 def fetch_sprint_review_dataset(server: str, token: str, query_val: str, *, is_sprint: bool = True,
                                 auth_type: str = "Personal Access Token (Bearer PAT)", email: str = "",
                                 only_unresolved: bool = False, include_raw_status: bool = False,
-                                issue_types: Iterable[str] = (), include_all_types: bool = False
+                                issue_types: Iterable[str] = (), include_all_types: bool = False,
+                                require_complete: bool = False
                                 ) -> pd.DataFrame:
     """Query Jira and return the Sprint Review dataset (empty DataFrame when nothing matches).
 
@@ -191,20 +193,47 @@ def fetch_sprint_review_dataset(server: str, token: str, query_val: str, *, is_s
     headers["User-Agent"] = BROWSER_USER_AGENT
     params = {"jql": jql, "maxResults": 100, "fields": SEARCH_FIELDS}
 
-    try:
-        response = requests.get(url, headers=headers, params=params, auth=auth, timeout=15)
-    except requests.RequestException as e:
-        raise JiraFetchError(f"Exception connecting to Jira: {e}") from e
-    if response.status_code != 200:
-        raise JiraFetchError(f"Jira API connection failed ({response.status_code}): {response.text[:500]}")
-    try:
-        data = response.json()
-    except ValueError as e:
-        raise JiraFetchError("Jira returned a non-JSON response (Status 200 OK).",
-                             body_preview=response.text[:1000]) from e
-
-    issues = data.get("issues", []) or []
+    issues = []
+    total = None
+    seen_keys = set()
+    while True:
+        try:
+            response = requests.get(url, headers=headers, params=params, auth=auth, timeout=15)
+        except requests.RequestException as e:
+            raise JiraFetchError(f"Exception connecting to Jira: {e}") from e
+        if response.status_code != 200:
+            raise JiraFetchError(f"Jira API connection failed ({response.status_code}): {response.text[:500]}")
+        try:
+            data = response.json()
+        except ValueError as e:
+            raise JiraFetchError("Jira returned a non-JSON response (Status 200 OK).",
+                                 body_preview=response.text[:1000]) from e
+        if not require_complete:
+            issues = data.get("issues", []) or []
+            break
+        if not isinstance(data, dict) or not isinstance(data.get("issues"), list):
+            raise JiraFetchError("Jira returned an invalid search response.")
+        page = data["issues"]
+        page_total = data.get("total")
+        if type(page_total) is not int or page_total < 0:
+            raise JiraFetchError("Jira did not return a valid result count; completeness cannot be verified.")
+        if total is None:
+            total = page_total
+            if total > 10000:
+                raise JiraFetchError("Jira returned more than 10000 matching issues; narrow the query.")
+        if page_total != total:
+            raise JiraFetchError("Jira results changed during pagination; retry the query.")
+        for issue in page:
+            key = issue.get("key") if isinstance(issue, dict) else None
+            if not isinstance(key, str) or not key or key in seen_keys:
+                raise JiraFetchError("Jira returned duplicate or invalid issues during pagination.")
+            seen_keys.add(key)
+        issues.extend(page)
+        if len(issues) > total or (not page and len(issues) < total):
+            raise JiraFetchError("Jira returned an incomplete or inconsistent result set.")
+        if len(issues) == total:
+            break
+        params = {**params, "startAt": len(issues)}
     rows = [issue_to_row(i, include_raw_status, include_all_types) for i in issues]
     _resolve_epic_summaries(rows, url, headers, auth)
     return pd.DataFrame(rows)
-

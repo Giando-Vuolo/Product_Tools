@@ -2,7 +2,7 @@
   "openapi": "3.0.0",
   "info": {
     "title": "PO Tools API",
-    "description": "API for Agentic interaction with PO Tools",
+    "description": "Local API for trusted agents. Authenticate with X-API-Key. External Jira and Confluence writes return 202 and require human approval in the application; 202 does not mean the write succeeded. Not intended for public exposure. See AGENT_README.md for workflows, limitations and operational guidance.",
     "version": "1.0.0"
   },
   "paths": {
@@ -34,6 +34,15 @@
               }
             }
           },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -58,6 +67,7 @@
           "AI Issue Creator"
         ],
         "summary": "Create Jira Issue Endpoint",
+        "description": "Queue issue creation for host approval; poll /api/v1/approvals/{id}.",
         "operationId": "create_jira_issue_endpoint_api_v1_create_jira_issue_post",
         "requestBody": {
           "content": {
@@ -70,15 +80,30 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": "Successful Response",
+          "202": {
+            "description": "Queued for human approval; no external write has been confirmed.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CreateJiraIssueResponse"
+                  "$ref": "#/components/schemas/ApprovalResponse"
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "400": {
+            "description": "Target server or credentials are not configured."
+          },
+          "413": {
+            "description": "Approval request exceeds 10 MiB."
           },
           "422": {
             "description": "Validation Error",
@@ -124,6 +149,15 @@
               }
             }
           },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -148,6 +182,7 @@
           "Sprint KPIs"
         ],
         "summary": "Publish Kpis",
+        "description": "Queue Confluence publication for host approval.",
         "operationId": "publish_kpis_api_v1_kpis_publish_post",
         "requestBody": {
           "content": {
@@ -160,13 +195,30 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": "Successful Response",
+          "202": {
+            "description": "Queued for human approval; no external write has been confirmed.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalResponse"
+                }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "400": {
+            "description": "Target server or credentials are not configured."
+          },
+          "413": {
+            "description": "Approval request exceeds 10 MiB."
           },
           "422": {
             "description": "Validation Error",
@@ -212,6 +264,15 @@
               }
             }
           },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -236,6 +297,7 @@
           "Release Notes"
         ],
         "summary": "Publish Release Notes",
+        "description": "Queue release note publication for host approval.",
         "operationId": "publish_release_notes_api_v1_release_notes_publish_post",
         "requestBody": {
           "content": {
@@ -248,13 +310,30 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": "Successful Response",
+          "202": {
+            "description": "Queued for human approval; no external write has been confirmed.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalResponse"
+                }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "400": {
+            "description": "Target server or credentials are not configured."
+          },
+          "413": {
+            "description": "Approval request exceeds 10 MiB."
           },
           "422": {
             "description": "Validation Error",
@@ -296,9 +375,20 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PdfResponse"
+                }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
           },
           "422": {
             "description": "Validation Error",
@@ -340,9 +430,20 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PdfResponse"
+                }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
           },
           "422": {
             "description": "Validation Error",
@@ -368,6 +469,7 @@
           "Sprint Review"
         ],
         "summary": "Publish Sprint Review",
+        "description": "Queue Sprint Review publication for host approval.",
         "operationId": "publish_sprint_review_api_v1_sprint_review_publish_post",
         "requestBody": {
           "content": {
@@ -380,13 +482,30 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": "Successful Response",
+          "202": {
+            "description": "Queued for human approval; no external write has been confirmed.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalResponse"
+                }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "400": {
+            "description": "Target server or credentials are not configured."
+          },
+          "413": {
+            "description": "Approval request exceeds 10 MiB."
           },
           "422": {
             "description": "Validation Error",
@@ -428,9 +547,20 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PdfResponse"
+                }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
           },
           "422": {
             "description": "Validation Error",
@@ -472,9 +602,20 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PdfResponse"
+                }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
           },
           "422": {
             "description": "Validation Error",
@@ -516,9 +657,20 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PptxResponse"
+                }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
           },
           "422": {
             "description": "Validation Error",
@@ -560,9 +712,20 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PdfResponse"
+                }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
           },
           "422": {
             "description": "Validation Error",
@@ -596,12 +759,15 @@
                 "properties": {
                   "query": {
                     "type": "string",
-                    "description": "The search keywords (e.g. 'missed campaigns'). DO NOT write JQL. Provide only plain text keywords. The system will format it."
+                    "nullable": true,
+                    "description": "Plain-text search keywords."
+                  },
+                  "jql": {
+                    "type": "string",
+                    "nullable": true,
+                    "description": "JQL query, alternatively to query."
                   }
-                },
-                "required": [
-                  "query"
-                ]
+                }
               }
             }
           }
@@ -616,8 +782,32 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
       }
     },
     "/api/v1/search/confluence": {
@@ -634,12 +824,15 @@
                 "properties": {
                   "query": {
                     "type": "string",
-                    "description": "The search keywords (e.g. 'missed campaigns'). DO NOT write CQL. Provide only plain text keywords. The system will format it."
+                    "nullable": true,
+                    "description": "Plain-text search keywords."
+                  },
+                  "cql": {
+                    "type": "string",
+                    "nullable": true,
+                    "description": "CQL query, alternatively to query."
                   }
-                },
-                "required": [
-                  "query"
-                ]
+                }
               }
             }
           }
@@ -651,6 +844,1298 @@
               "application/json": {
                 "schema": {
                   "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/v1/kpis/snapshot": {
+      "post": {
+        "tags": [
+          "Sprint KPIs"
+        ],
+        "summary": "Calculate Kpi Snapshot",
+        "description": "Calculate the Sprint Review snapshot. SBOM and Vanguard are current, not historical.",
+        "operationId": "calculate_kpi_snapshot_api_v1_kpis_snapshot_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SprintKpiSnapshotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SprintKpiSnapshotResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/v1/approvals/{request_id}": {
+      "get": {
+        "tags": [
+          "Agent approvals"
+        ],
+        "summary": "Approval Status",
+        "description": "Check a request without exposing its contents.",
+        "operationId": "approval_status_api_v1_approvals__request_id__get",
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Request Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "404": {
+            "description": "Approval request not found."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sprint-review/ingest": {
+      "post": {
+        "tags": [
+          "Sprint Review"
+        ],
+        "summary": "Ingest Sprint Review",
+        "description": "Fetch complete Jira results as Sprint Review workbook rows without saving them.",
+        "operationId": "ingest_sprint_review_api_v1_sprint_review_ingest_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SprintReviewIngestionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SprintReviewIngestionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/v1/sprint-review/workspaces": {
+      "post": {
+        "tags": [
+          "Sprint Review"
+        ],
+        "summary": "Create Sprint Review Workspace",
+        "description": "Create an independent draft; no UI workspace or external system is modified.",
+        "operationId": "create_sprint_review_workspace_api_v1_sprint_review_workspaces_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SprintReviewWorkspaceDocument"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SprintReviewWorkspaceResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "413": {
+            "description": "Workspace exceeds 10 MiB."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/v1/sprint-review/workspaces/{workspace_id}": {
+      "get": {
+        "tags": [
+          "Sprint Review"
+        ],
+        "summary": "Get Sprint Review Workspace",
+        "operationId": "get_sprint_review_workspace_api_v1_sprint_review_workspaces__workspace_id__get",
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SprintReviewWorkspaceResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "404": {
+            "description": "Workspace not found."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Sprint Review"
+        ],
+        "summary": "Update Sprint Review Workspace",
+        "description": "Replace a draft only if its revision still matches.",
+        "operationId": "update_sprint_review_workspace_api_v1_sprint_review_workspaces__workspace_id__put",
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SprintReviewWorkspaceUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SprintReviewWorkspaceResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "404": {
+            "description": "Workspace not found."
+          },
+          "409": {
+            "description": "Revision conflict; reload the workspace."
+          },
+          "413": {
+            "description": "Workspace exceeds 10 MiB."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Sprint Review"
+        ],
+        "summary": "Delete Sprint Review Workspace",
+        "operationId": "delete_sprint_review_workspace_api_v1_sprint_review_workspaces__workspace_id__delete",
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "404": {
+            "description": "Workspace not found."
+          },
+          "409": {
+            "description": "Revision conflict; reload the workspace."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sprint-review/workspaces/{workspace_id}/generate-pdf": {
+      "post": {
+        "tags": [
+          "Sprint Review"
+        ],
+        "summary": "Generate Sprint Review Workspace Pdf",
+        "operationId": "generate_sprint_review_workspace_pdf_api_v1_sprint_review_workspaces__workspace_id__generate_pdf_post",
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PdfResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "404": {
+            "description": "Workspace not found."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/release-calendar/events": {
+      "get": {
+        "tags": [
+          "Release Calendar"
+        ],
+        "summary": "Get Release Calendar Events",
+        "description": "Read configured calendar events overlapping an optional date range.",
+        "operationId": "get_release_calendar_events_api_v1_release_calendar_events_get",
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "title": "Start Date",
+              "type": "string",
+              "format": "date",
+              "nullable": true
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "title": "End Date",
+              "type": "string",
+              "format": "date",
+              "nullable": true
+            }
+          },
+          {
+            "name": "event_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "title": "Event Type",
+              "type": "string",
+              "nullable": true
+            }
+          },
+          {
+            "name": "text",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "title": "Text",
+              "type": "string",
+              "nullable": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseCalendarEventsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/release-calendar/next-releases": {
+      "get": {
+        "tags": [
+          "Release Calendar"
+        ],
+        "summary": "Get Target Next Releases",
+        "description": "Return Sprint Review target releases from tomorrow, with deployment descriptions.",
+        "operationId": "get_target_next_releases_api_v1_release_calendar_next_releases_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TargetReleasesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/v1/release-plan/{version}/post-actions": {
+      "get": {
+        "tags": [
+          "Release Plan"
+        ],
+        "summary": "Preview Release Plan Post Actions",
+        "description": "Preview post-actions without changing Jira or Confluence.",
+        "operationId": "preview_release_plan_post_actions_api_v1_release_plan__version__post_actions_get",
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleasePlanPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/release-plan/{version}/readiness": {
+      "get": {
+        "tags": [
+          "Release Plan"
+        ],
+        "summary": "Get Release Readiness",
+        "description": "Evaluate the UI's readiness rules using read-only Jira and Confluence data.\n\nThe not-release-relevant search covers only issues updated in the last 90 days.\nA missing freeze date or excluded search makes evaluation_complete false; the\nsemaphore alone must not be interpreted as a complete readiness assessment.\nA manual freeze_date is used only when the release page has no freeze date.",
+        "operationId": "get_release_readiness_api_v1_release_plan__version__readiness_get",
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Version"
+            }
+          },
+          {
+            "name": "include_not_relevant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Include Not Relevant"
+            }
+          },
+          {
+            "name": "freeze_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "title": "Freeze Date",
+              "type": "string",
+              "format": "date",
+              "nullable": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseReadinessResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/status": {
+      "get": {
+        "tags": [
+          "Agent operations"
+        ],
+        "summary": "Agent Api Status",
+        "description": "Check API authentication and approval password configuration, without testing external services.",
+        "operationId": "agent_api_status_api_v1_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/v1/quarterly-planner/ingest": {
+      "post": {
+        "tags": [
+          "Quarterly Planner"
+        ],
+        "summary": "Ingest Quarterly Backlog",
+        "description": "Fetch committed quarterly Epics from Jira without modifying the UI workspace.\n\nBoth labels are required; project may be empty to search all accessible projects.\nResults are paginated up to 10,000 issues; incomplete reads fail. Dates are Jira\nvalues, not the planning dates calculated from the UI's sprint calendar.",
+        "operationId": "ingest_quarterly_backlog_api_v1_quarterly_planner_ingest_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuarterlyBacklogRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuarterlyBacklogResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/v1/quarterly-progress/ingest": {
+      "post": {
+        "tags": [
+          "Quarterly Progress"
+        ],
+        "summary": "Ingest Quarterly Progress",
+        "description": "Read Quarterly Progress without modifying the UI workspace.\n\nCalculates completion and child status counts using the UI's Epic Link rules.\nPresentation updates and roadmap selections start empty. All Jira searches are\nstrictly paginated; a failed child or Parent Link lookup fails the request.",
+        "operationId": "ingest_quarterly_progress_api_v1_quarterly_progress_ingest_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuarterlyProgressRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuarterlyProgressResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/v1/quarterly-progress/workspaces": {
+      "post": {
+        "tags": [
+          "Quarterly Progress"
+        ],
+        "summary": "Create Quarterly Progress Workspace",
+        "description": "Create an independent draft; does not modify Jira or the UI.",
+        "operationId": "create_quarterly_progress_workspace_api_v1_quarterly_progress_workspaces_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuarterlyProgressWorkspaceDocument"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuarterlyProgressWorkspaceResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "413": {
+            "description": "Workspace exceeds 10 MiB."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/v1/quarterly-progress/workspaces/{workspace_id}": {
+      "get": {
+        "tags": [
+          "Quarterly Progress"
+        ],
+        "summary": "Get Quarterly Progress Workspace",
+        "operationId": "get_quarterly_progress_workspace_api_v1_quarterly_progress_workspaces__workspace_id__get",
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuarterlyProgressWorkspaceResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "404": {
+            "description": "Workspace not found."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Quarterly Progress"
+        ],
+        "summary": "Update Quarterly Progress Workspace",
+        "description": "Replace the document only if its revision matches.",
+        "operationId": "update_quarterly_progress_workspace_api_v1_quarterly_progress_workspaces__workspace_id__put",
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuarterlyProgressWorkspaceUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuarterlyProgressWorkspaceResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "404": {
+            "description": "Workspace not found."
+          },
+          "409": {
+            "description": "Revision conflict."
+          },
+          "413": {
+            "description": "Workspace exceeds 10 MiB."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Quarterly Progress"
+        ],
+        "summary": "Delete Quarterly Progress Workspace",
+        "operationId": "delete_quarterly_progress_workspace_api_v1_quarterly_progress_workspaces__workspace_id__delete",
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "404": {
+            "description": "Workspace not found."
+          },
+          "409": {
+            "description": "Revision conflict."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/quarterly-progress/workspaces/{workspace_id}/generate-pdf": {
+      "post": {
+        "tags": [
+          "Quarterly Progress"
+        ],
+        "summary": "Generate Quarterly Workspace Pdf",
+        "description": "Generate the PDF from the saved revision without changing the draft.",
+        "operationId": "generate_quarterly_workspace_pdf_api_v1_quarterly_progress_workspaces__workspace_id__generate_pdf_post",
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PdfResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "404": {
+            "description": "Workspace not found."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/quarterly-progress/workspaces/{workspace_id}/generate-pptx": {
+      "post": {
+        "tags": [
+          "Quarterly Progress"
+        ],
+        "summary": "Generate Quarterly Workspace Pptx",
+        "description": "Generate an editable PowerPoint report from the saved revision.",
+        "operationId": "generate_quarterly_workspace_pptx_api_v1_quarterly_progress_workspaces__workspace_id__generate_pptx_post",
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PptxResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key."
+          },
+          "403": {
+            "description": "Missing API key (depending on FastAPI version)."
+          },
+          "500": {
+            "description": "Server configuration or internal error; consult server logs."
+          },
+          "404": {
+            "description": "Workspace not found."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1021,9 +2506,9 @@
           "sprint_review_label_order": {
             "title": "Sprint Review Label Order",
             "default": [
-              "Bandicode",
-              "Bugbusters",
-              "RC2_Architecture_Team"
+              "Frontend_Team",
+              "Backend_Team",
+              "Architecture_Team"
             ],
             "items": {},
             "type": "array",
@@ -1031,9 +2516,37 @@
           },
           "custom_tables": {
             "title": "Custom Tables",
-            "default": [],
             "items": {},
             "type": "array",
+            "nullable": true
+          },
+          "next_release_df": {
+            "title": "Next Release Df",
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "nullable": true
+          },
+          "include_sprint_kpis": {
+            "title": "Include Sprint Kpis",
+            "type": "boolean",
+            "default": false
+          },
+          "sprint_kpi_selection": {
+            "title": "Sprint Kpi Selection",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "current_sprint_metrics": {
+            "title": "Current Sprint Metrics",
+            "type": "object"
+          },
+          "custom_bug_column": {
+            "title": "Custom Bug Column",
+            "type": "object",
             "nullable": true
           }
         },
@@ -1194,6 +2707,1799 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "SprintKpiSnapshotRequest": {
+        "properties": {
+          "sprint_query": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Sprint Query",
+            "description": "Sprint name or number."
+          },
+          "selected_types": {
+            "title": "Selected Types",
+            "description": "Jira issue types; omit to use configured defaults.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "nullable": true
+          },
+          "jira_enabled": {
+            "type": "boolean",
+            "title": "Jira Enabled",
+            "description": "Include Jira metrics; Jira is still used to identify the sprint.",
+            "default": true
+          },
+          "quality_sources": {
+            "title": "Quality Sources",
+            "description": "Sources to query; omit to use configured sources, or pass [] for none.",
+            "items": {
+              "type": "string",
+              "enum": [
+                "sonar",
+                "sbom",
+                "vanguard"
+              ]
+            },
+            "type": "array",
+            "nullable": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "sprint_query"
+        ],
+        "title": "SprintKpiSnapshotRequest"
+      },
+      "SprintKpiSnapshotResponse": {
+        "properties": {
+          "metrics": {
+            "$ref": "#/components/schemas/SprintKpiSnapshot"
+          },
+          "requested_quality_sources": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "sonar",
+                "sbom",
+                "vanguard"
+              ]
+            },
+            "type": "array",
+            "title": "Requested Quality Sources"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/SprintKpiWarning"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "metrics",
+          "requested_quality_sources",
+          "warnings"
+        ],
+        "title": "SprintKpiSnapshotResponse"
+      },
+      "SprintKpiSnapshot": {
+        "properties": {
+          "sprint_name": {
+            "type": "string",
+            "title": "Sprint Name"
+          },
+          "dates": {
+            "type": "string",
+            "title": "Dates"
+          },
+          "total_sp": {
+            "type": "string",
+            "title": "Total Sp"
+          },
+          "achieved_sp": {
+            "type": "string",
+            "title": "Achieved Sp"
+          },
+          "sprint_pct": {
+            "type": "string",
+            "title": "Sprint Pct"
+          },
+          "releases": {
+            "type": "string",
+            "title": "Releases"
+          },
+          "open_bugs": {
+            "type": "string",
+            "title": "Open Bugs"
+          },
+          "crit_bugs": {
+            "type": "string",
+            "title": "Crit Bugs"
+          },
+          "resolved_bugs": {
+            "type": "string",
+            "title": "Resolved Bugs"
+          },
+          "cycle_time": {
+            "type": "string",
+            "title": "Cycle Time"
+          },
+          "items": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Items"
+          },
+          "quality": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Quality"
+          },
+          "sonar": {
+            "$ref": "#/components/schemas/SonarSnapshot",
+            "nullable": true
+          },
+          "sbom": {
+            "$ref": "#/components/schemas/SbomSnapshot",
+            "nullable": true
+          },
+          "vanguard": {
+            "$ref": "#/components/schemas/VanguardSnapshot",
+            "nullable": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "sprint_name",
+          "dates",
+          "total_sp",
+          "achieved_sp",
+          "sprint_pct",
+          "releases",
+          "open_bugs",
+          "crit_bugs",
+          "resolved_bugs",
+          "cycle_time",
+          "items",
+          "quality"
+        ],
+        "title": "SprintKpiSnapshot"
+      },
+      "SprintKpiWarning": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "jira",
+              "sonar",
+              "sbom",
+              "vanguard"
+            ],
+            "title": "Source"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "message"
+        ],
+        "title": "SprintKpiWarning"
+      },
+      "SonarSnapshot": {
+        "properties": {
+          "component_name": {
+            "title": "Component Name",
+            "type": "string",
+            "nullable": true
+          },
+          "dates": {
+            "additionalProperties": {
+              "type": "string",
+              "nullable": true
+            },
+            "type": "object",
+            "title": "Dates"
+          }
+        },
+        "type": "object",
+        "title": "SonarSnapshot"
+      },
+      "SbomSnapshot": {
+        "properties": {
+          "stages": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Stages"
+          },
+          "critical_findings": {
+            "title": "Critical Findings",
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/SbomCriticalFinding"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "nullable": true
+          },
+          "captured_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Captured At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stages",
+          "captured_at"
+        ],
+        "title": "SbomSnapshot"
+      },
+      "VanguardSnapshot": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "severity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Severity"
+          },
+          "overdue": {
+            "type": "integer",
+            "title": "Overdue"
+          },
+          "in_escalation": {
+            "type": "integer",
+            "title": "In Escalation"
+          },
+          "accounts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/VanguardAccountSnapshot"
+            },
+            "type": "object",
+            "title": "Accounts"
+          },
+          "musts": {
+            "items": {
+              "$ref": "#/components/schemas/VanguardFinding"
+            },
+            "type": "array",
+            "title": "Musts"
+          },
+          "captured_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Captured At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "severity",
+          "overdue",
+          "in_escalation",
+          "accounts",
+          "musts",
+          "captured_at"
+        ],
+        "title": "VanguardSnapshot"
+      },
+      "SbomCriticalFinding": {
+        "properties": {
+          "cve_id": {
+            "type": "string",
+            "title": "Cve Id"
+          },
+          "purl": {
+            "type": "string",
+            "title": "Purl"
+          },
+          "components": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Components"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cve_id",
+          "purl",
+          "components"
+        ],
+        "title": "SbomCriticalFinding"
+      },
+      "VanguardAccountSnapshot": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "severity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Severity"
+          },
+          "overdue": {
+            "type": "integer",
+            "title": "Overdue"
+          },
+          "in_escalation": {
+            "type": "integer",
+            "title": "In Escalation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "severity",
+          "overdue",
+          "in_escalation"
+        ],
+        "title": "VanguardAccountSnapshot"
+      },
+      "VanguardFinding": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "account": {
+            "type": "string",
+            "title": "Account"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "resource": {
+            "type": "string",
+            "title": "Resource"
+          },
+          "region": {
+            "type": "string",
+            "title": "Region"
+          },
+          "created": {
+            "type": "string",
+            "title": "Created"
+          },
+          "resolve_until": {
+            "type": "string",
+            "title": "Resolve Until"
+          },
+          "evaluation": {
+            "type": "string",
+            "title": "Evaluation"
+          },
+          "urgency": {
+            "type": "string",
+            "title": "Urgency"
+          },
+          "remedy": {
+            "type": "string",
+            "title": "Remedy"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "account",
+          "title",
+          "category",
+          "resource",
+          "region",
+          "created",
+          "resolve_until",
+          "evaluation",
+          "urgency",
+          "remedy"
+        ],
+        "title": "VanguardFinding"
+      },
+      "ApprovalResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "executing",
+              "completed",
+              "failed",
+              "rejected",
+              "expired"
+            ],
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "number",
+            "title": "Created At"
+          },
+          "expires_at": {
+            "type": "number",
+            "title": "Expires At"
+          },
+          "result": {
+            "title": "Result",
+            "additionalProperties": true,
+            "type": "object",
+            "nullable": true
+          },
+          "error": {
+            "title": "Error",
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "action",
+          "status",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "ApprovalResponse"
+      },
+      "SprintReviewIngestionRequest": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Query",
+            "description": "Sprint name/number or JQL query."
+          },
+          "query_type": {
+            "type": "string",
+            "enum": [
+              "sprint",
+              "jql"
+            ],
+            "title": "Query Type",
+            "default": "sprint"
+          },
+          "section": {
+            "type": "string",
+            "enum": [
+              "overview",
+              "outlook"
+            ],
+            "title": "Section",
+            "default": "overview"
+          },
+          "issue_types": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "User Story",
+                "Bug",
+                "Task",
+                "Technical Task",
+                "Sub-task",
+                "Technical Sub-task",
+                "Improvement"
+              ]
+            },
+            "type": "array",
+            "title": "Issue Types",
+            "description": "Workbook issue types. An empty list selects none."
+          },
+          "include_all_types": {
+            "type": "boolean",
+            "title": "Include All Types",
+            "default": false
+          },
+          "include_raw_status": {
+            "type": "boolean",
+            "title": "Include Raw Status",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "title": "SprintReviewIngestionRequest"
+      },
+      "SprintReviewIssue": {
+        "properties": {
+          "Key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "Summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "Epic": {
+            "type": "string",
+            "title": "Epic"
+          },
+          "Status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "Fix Version": {
+            "type": "string",
+            "title": "Fix Version"
+          },
+          "Outlook": {
+            "type": "string",
+            "title": "Outlook"
+          },
+          "Sprint Review": {
+            "type": "boolean",
+            "title": "Sprint Review"
+          },
+          "Release Notes": {
+            "type": "boolean",
+            "title": "Release Notes"
+          },
+          "Assignee": {
+            "type": "string",
+            "title": "Assignee"
+          },
+          "Demo": {
+            "type": "boolean",
+            "title": "Demo"
+          },
+          "Type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "Labels": {
+            "type": "string",
+            "title": "Labels"
+          },
+          "Raw Status": {
+            "title": "Raw Status",
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "Key",
+          "Summary",
+          "Epic",
+          "Status",
+          "Fix Version",
+          "Outlook",
+          "Sprint Review",
+          "Release Notes",
+          "Assignee",
+          "Demo",
+          "Type",
+          "Labels"
+        ],
+        "title": "SprintReviewIssue"
+      },
+      "SprintReviewIngestionResponse": {
+        "properties": {
+          "section": {
+            "type": "string",
+            "enum": [
+              "overview",
+              "outlook"
+            ],
+            "title": "Section"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SprintReviewIssue"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "section",
+          "items",
+          "count"
+        ],
+        "title": "SprintReviewIngestionResponse"
+      },
+      "SprintReviewWorkspaceDocument": {
+        "properties": {
+          "overview_df": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Overview Df"
+          },
+          "outlook_df": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Outlook Df"
+          },
+          "primary_color": {
+            "title": "Primary Color",
+            "default": "#3B82F6",
+            "type": "string",
+            "nullable": true
+          },
+          "project_name": {
+            "title": "Project Name",
+            "default": "PO Tools Enterprise",
+            "type": "string",
+            "nullable": true
+          },
+          "sprint_number": {
+            "title": "Sprint Number",
+            "default": "Sprint 14",
+            "type": "string",
+            "nullable": true
+          },
+          "sprint_welcome_message": {
+            "title": "Sprint Welcome Message",
+            "default": "Welcome to the Sprint Review session.",
+            "type": "string",
+            "nullable": true
+          },
+          "sr_logo_temp_path": {
+            "title": "Sr Logo Temp Path",
+            "type": "string",
+            "nullable": true
+          },
+          "sr_cover_temp_path": {
+            "title": "Sr Cover Temp Path",
+            "type": "string",
+            "nullable": true
+          },
+          "extra_table_df": {
+            "title": "Extra Table Df",
+            "items": {},
+            "type": "array",
+            "nullable": true
+          },
+          "extra_table_title": {
+            "title": "Extra Table Title",
+            "default": "",
+            "type": "string",
+            "nullable": true
+          },
+          "sprint_review_label_order": {
+            "title": "Sprint Review Label Order",
+            "default": [
+              "Frontend_Team",
+              "Backend_Team",
+              "Architecture_Team"
+            ],
+            "items": {},
+            "type": "array",
+            "nullable": true
+          },
+          "custom_tables": {
+            "title": "Custom Tables",
+            "items": {},
+            "type": "array",
+            "nullable": true
+          },
+          "next_release_df": {
+            "title": "Next Release Df",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "nullable": true
+          },
+          "include_sprint_kpis": {
+            "type": "boolean",
+            "title": "Include Sprint Kpis",
+            "default": false
+          },
+          "sprint_kpi_selection": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sprint Kpi Selection"
+          },
+          "current_sprint_metrics": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Current Sprint Metrics"
+          },
+          "custom_bug_column": {
+            "title": "Custom Bug Column",
+            "additionalProperties": true,
+            "type": "object",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SprintReviewWorkspaceDocument",
+        "description": "An agent-owned draft; replace the document to edit its tables and settings."
+      },
+      "SprintReviewWorkspaceUpdate": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          },
+          "document": {
+            "$ref": "#/components/schemas/SprintReviewWorkspaceDocument"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "document"
+        ],
+        "title": "SprintReviewWorkspaceUpdate"
+      },
+      "SprintReviewWorkspaceResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "document": {
+            "$ref": "#/components/schemas/SprintReviewWorkspaceDocument"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "revision",
+          "document"
+        ],
+        "title": "SprintReviewWorkspaceResponse"
+      },
+      "ReleaseCalendarEvent": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "title": "End"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "uid": {
+            "type": "string",
+            "title": "Uid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "type",
+          "summary",
+          "version",
+          "description",
+          "uid"
+        ],
+        "title": "ReleaseCalendarEvent"
+      },
+      "ReleaseCalendarEventsResponse": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ReleaseCalendarEvent"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "timezone",
+          "events",
+          "count"
+        ],
+        "title": "ReleaseCalendarEventsResponse"
+      },
+      "TargetRelease": {
+        "properties": {
+          "Version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "Target Date": {
+            "type": "string",
+            "format": "date",
+            "title": "Target Date"
+          },
+          "Comments": {
+            "type": "string",
+            "title": "Comments"
+          }
+        },
+        "type": "object",
+        "required": [
+          "Version",
+          "Target Date",
+          "Comments"
+        ],
+        "title": "TargetRelease"
+      },
+      "TargetReleasesResponse": {
+        "properties": {
+          "releases": {
+            "items": {
+              "$ref": "#/components/schemas/TargetRelease"
+            },
+            "type": "array",
+            "title": "Releases"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "releases",
+          "count"
+        ],
+        "title": "TargetReleasesResponse"
+      },
+      "ReleasePlanAction": {
+        "properties": {
+          "issue_key": {
+            "type": "string",
+            "title": "Issue Key"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "author": {
+            "type": "string",
+            "title": "Author"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "issue_key",
+          "text",
+          "author",
+          "source"
+        ],
+        "title": "ReleasePlanAction"
+      },
+      "ReleasePlanPreview": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "page_id": {
+            "type": "string",
+            "title": "Page Id"
+          },
+          "page_title": {
+            "type": "string",
+            "title": "Page Title"
+          },
+          "page_url": {
+            "type": "string",
+            "title": "Page Url"
+          },
+          "page_version": {
+            "type": "integer",
+            "title": "Page Version"
+          },
+          "issue_count": {
+            "type": "integer",
+            "title": "Issue Count"
+          },
+          "new_actions": {
+            "items": {
+              "$ref": "#/components/schemas/ReleasePlanAction"
+            },
+            "type": "array",
+            "title": "New Actions"
+          },
+          "already_present": {
+            "items": {
+              "$ref": "#/components/schemas/ReleasePlanAction"
+            },
+            "type": "array",
+            "title": "Already Present"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "page_id",
+          "page_title",
+          "page_url",
+          "page_version",
+          "issue_count",
+          "new_actions",
+          "already_present"
+        ],
+        "title": "ReleasePlanPreview"
+      },
+      "ReadinessFinding": {
+        "properties": {
+          "rule": {
+            "type": "string",
+            "title": "Rule"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "ERROR",
+              "WARN",
+              "INFO"
+            ],
+            "title": "Severity"
+          },
+          "issue_key": {
+            "type": "string",
+            "title": "Issue Key"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "assignee": {
+            "title": "Assignee",
+            "type": "string",
+            "nullable": true
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule",
+          "severity",
+          "issue_key",
+          "reason",
+          "assignee",
+          "summary"
+        ],
+        "title": "ReadinessFinding"
+      },
+      "ReadinessCriticalChange": {
+        "properties": {
+          "issue_key": {
+            "type": "string",
+            "title": "Issue Key"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "assignee": {
+            "title": "Assignee",
+            "type": "string",
+            "nullable": true
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons"
+          }
+        },
+        "type": "object",
+        "required": [
+          "issue_key",
+          "summary",
+          "assignee",
+          "reasons"
+        ],
+        "title": "ReadinessCriticalChange"
+      },
+      "ReadinessSummary": {
+        "properties": {
+          "semaphore": {
+            "type": "string",
+            "enum": [
+              "RED",
+              "AMBER",
+              "GREEN"
+            ],
+            "title": "Semaphore"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counts"
+          },
+          "per_owner": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Per Owner"
+          }
+        },
+        "type": "object",
+        "required": [
+          "semaphore",
+          "counts",
+          "per_owner"
+        ],
+        "title": "ReadinessSummary"
+      },
+      "ReleaseReadinessResponse": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "source_version": {
+            "type": "string",
+            "title": "Source Version"
+          },
+          "sandbox": {
+            "type": "boolean",
+            "title": "Sandbox"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Checked At"
+          },
+          "freeze_date": {
+            "title": "Freeze Date",
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "freeze_source": {
+            "type": "string",
+            "enum": [
+              "release_plan",
+              "manual",
+              "unavailable"
+            ],
+            "title": "Freeze Source"
+          },
+          "scope_issue_count": {
+            "type": "integer",
+            "title": "Scope Issue Count"
+          },
+          "not_relevant_issue_count": {
+            "type": "integer",
+            "title": "Not Relevant Issue Count"
+          },
+          "include_not_relevant": {
+            "type": "boolean",
+            "title": "Include Not Relevant"
+          },
+          "not_relevant_window_days": {
+            "type": "integer",
+            "title": "Not Relevant Window Days"
+          },
+          "evaluation_complete": {
+            "type": "boolean",
+            "title": "Evaluation Complete"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "scope_issues": {
+            "items": {
+              "$ref": "#/components/schemas/ReadinessIssue"
+            },
+            "type": "array",
+            "title": "Scope Issues"
+          },
+          "not_relevant_issues": {
+            "items": {
+              "$ref": "#/components/schemas/ReadinessIssue"
+            },
+            "type": "array",
+            "title": "Not Relevant Issues"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ReadinessSummary"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/ReadinessFinding"
+            },
+            "type": "array",
+            "title": "Findings"
+          },
+          "critical_changes": {
+            "items": {
+              "$ref": "#/components/schemas/ReadinessCriticalChange"
+            },
+            "type": "array",
+            "title": "Critical Changes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "source_version",
+          "sandbox",
+          "checked_at",
+          "freeze_date",
+          "freeze_source",
+          "scope_issue_count",
+          "not_relevant_issue_count",
+          "include_not_relevant",
+          "not_relevant_window_days",
+          "evaluation_complete",
+          "warnings",
+          "scope_issues",
+          "not_relevant_issues",
+          "summary",
+          "findings",
+          "critical_changes"
+        ],
+        "title": "ReleaseReadinessResponse"
+      },
+      "ReadinessIssue": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "issuetype": {
+            "type": "string",
+            "title": "Issuetype"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "assignee": {
+            "title": "Assignee",
+            "type": "string",
+            "nullable": true
+          },
+          "fix_versions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fix Versions"
+          },
+          "approval": {
+            "title": "Approval",
+            "type": "string",
+            "nullable": true
+          },
+          "doc_table_raw": {
+            "type": "string",
+            "title": "Doc Table Raw"
+          },
+          "comment_count": {
+            "type": "integer",
+            "title": "Comment Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "summary",
+          "issuetype",
+          "status",
+          "assignee",
+          "fix_versions",
+          "approval",
+          "doc_table_raw",
+          "comment_count"
+        ],
+        "title": "ReadinessIssue"
+      },
+      "PdfResponse": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success",
+            "enum": [
+              true
+            ]
+          },
+          "pdf_base64": {
+            "type": "string",
+            "title": "Pdf Base64",
+            "description": "Base64-encoded PDF bytes."
+          }
+        },
+        "type": "object",
+        "required": [
+          "success",
+          "pdf_base64"
+        ],
+        "title": "PdfResponse"
+      },
+      "PptxResponse": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success",
+            "enum": [
+              true
+            ]
+          },
+          "pptx_base64": {
+            "type": "string",
+            "title": "Pptx Base64",
+            "description": "Base64-encoded PowerPoint bytes."
+          }
+        },
+        "type": "object",
+        "required": [
+          "success",
+          "pptx_base64"
+        ],
+        "title": "PptxResponse"
+      },
+      "AgentApiStatus": {
+        "properties": {
+          "service": {
+            "type": "string",
+            "title": "Service",
+            "default": "po-tools-agent-api",
+            "enum": [
+              "po-tools-agent-api"
+            ]
+          },
+          "authenticated": {
+            "type": "boolean",
+            "title": "Authenticated",
+            "default": true,
+            "enum": [
+              true
+            ]
+          },
+          "approval_password_configured": {
+            "type": "boolean",
+            "title": "Approval Password Configured"
+          }
+        },
+        "type": "object",
+        "required": [
+          "approval_password_configured"
+        ],
+        "title": "AgentApiStatus"
+      },
+      "QuarterlyBacklogRequest": {
+        "properties": {
+          "project": {
+            "type": "string",
+            "title": "Project",
+            "description": "Jira project key; empty searches all accessible projects.",
+            "default": ""
+          },
+          "committed_label": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Committed Label",
+            "description": "Required committed Epic label."
+          },
+          "quarter_label": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Quarter Label",
+            "description": "Required quarter label."
+          }
+        },
+        "type": "object",
+        "required": [
+          "committed_label",
+          "quarter_label"
+        ],
+        "title": "QuarterlyBacklogRequest"
+      },
+      "QuarterlyBacklogItem": {
+        "properties": {
+          "Key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "Summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "Status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "Labels": {
+            "type": "string",
+            "title": "Labels"
+          },
+          "Description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "Start Date": {
+            "type": "string",
+            "title": "Start Date"
+          },
+          "Due Date": {
+            "type": "string",
+            "title": "Due Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "Key",
+          "Summary",
+          "Status",
+          "Labels",
+          "Description",
+          "Start Date",
+          "Due Date"
+        ],
+        "title": "QuarterlyBacklogItem"
+      },
+      "QuarterlyBacklogResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/QuarterlyBacklogItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "count"
+        ],
+        "title": "QuarterlyBacklogResponse"
+      },
+      "QuarterlyProgressRequest": {
+        "properties": {
+          "project": {
+            "type": "string",
+            "title": "Project",
+            "description": "Jira project key; empty searches all accessible projects.",
+            "default": ""
+          },
+          "committed_label": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Committed Label",
+            "description": "Required committed Epic label."
+          },
+          "quarter_label": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Quarter Label",
+            "description": "Required quarter label."
+          },
+          "team_labels": {
+            "title": "Team Labels",
+            "description": "Team labels in priority order; omit to use configured TEAM_LABELS.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "nullable": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "committed_label",
+          "quarter_label"
+        ],
+        "title": "QuarterlyProgressRequest"
+      },
+      "QuarterlyProgressItem": {
+        "properties": {
+          "Parent Link": {
+            "type": "string",
+            "title": "Parent Link"
+          },
+          "Key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "Summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "Completion": {
+            "type": "string",
+            "title": "Completion"
+          },
+          "Closed / Resolved": {
+            "type": "integer",
+            "title": "Closed / Resolved"
+          },
+          "To Do": {
+            "type": "integer",
+            "title": "To Do"
+          },
+          "In progress": {
+            "type": "integer",
+            "title": "In Progress"
+          },
+          "Epic": {
+            "type": "string",
+            "title": "Epic"
+          },
+          "Status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "Fix Version": {
+            "type": "string",
+            "title": "Fix Version"
+          },
+          "Assignee": {
+            "type": "string",
+            "title": "Assignee"
+          },
+          "Labels": {
+            "type": "string",
+            "title": "Labels"
+          },
+          "Presentation update": {
+            "type": "string",
+            "title": "Presentation Update"
+          },
+          "Include in delivery roadmap": {
+            "type": "boolean",
+            "title": "Include In Delivery Roadmap"
+          },
+          "Release version": {
+            "type": "string",
+            "title": "Release Version"
+          },
+          "Delivery month": {
+            "type": "string",
+            "title": "Delivery Month"
+          },
+          "Delivery timing": {
+            "type": "string",
+            "title": "Delivery Timing"
+          },
+          "Team": {
+            "type": "string",
+            "title": "Team"
+          }
+        },
+        "type": "object",
+        "required": [
+          "Parent Link",
+          "Key",
+          "Summary",
+          "Completion",
+          "Closed / Resolved",
+          "To Do",
+          "In progress",
+          "Epic",
+          "Status",
+          "Fix Version",
+          "Assignee",
+          "Labels",
+          "Presentation update",
+          "Include in delivery roadmap",
+          "Release version",
+          "Delivery month",
+          "Delivery timing",
+          "Team"
+        ],
+        "title": "QuarterlyProgressItem"
+      },
+      "QuarterlyProgressResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/QuarterlyProgressItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "count"
+        ],
+        "title": "QuarterlyProgressResponse"
+      },
+      "QuarterlyProgressWorkspaceItem": {
+        "properties": {
+          "Parent Link": {
+            "type": "string",
+            "title": "Parent Link"
+          },
+          "Key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "Summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "Completion": {
+            "type": "string",
+            "title": "Completion"
+          },
+          "Closed / Resolved": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Closed / Resolved"
+          },
+          "To Do": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "To Do"
+          },
+          "In progress": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "In Progress"
+          },
+          "Epic": {
+            "type": "string",
+            "title": "Epic"
+          },
+          "Status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "Fix Version": {
+            "type": "string",
+            "title": "Fix Version"
+          },
+          "Assignee": {
+            "type": "string",
+            "title": "Assignee"
+          },
+          "Labels": {
+            "type": "string",
+            "title": "Labels"
+          },
+          "Presentation update": {
+            "type": "string",
+            "title": "Presentation Update"
+          },
+          "Include in delivery roadmap": {
+            "type": "boolean",
+            "title": "Include In Delivery Roadmap"
+          },
+          "Release version": {
+            "type": "string",
+            "title": "Release Version"
+          },
+          "Delivery month": {
+            "type": "string",
+            "title": "Delivery Month"
+          },
+          "Delivery timing": {
+            "type": "string",
+            "title": "Delivery Timing"
+          },
+          "Team": {
+            "type": "string",
+            "title": "Team"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "Parent Link",
+          "Key",
+          "Summary",
+          "Completion",
+          "Closed / Resolved",
+          "To Do",
+          "In progress",
+          "Epic",
+          "Status",
+          "Fix Version",
+          "Assignee",
+          "Labels",
+          "Presentation update",
+          "Include in delivery roadmap",
+          "Release version",
+          "Delivery month",
+          "Delivery timing",
+          "Team"
+        ],
+        "title": "QuarterlyProgressWorkspaceItem"
+      },
+      "QuarterlyProgressWorkspaceDocument": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/QuarterlyProgressWorkspaceItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "team_labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Team Labels"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": "Committed Epics Q3 - Status"
+          },
+          "subtitle": {
+            "type": "string",
+            "title": "Subtitle",
+            "default": "Detail overview of Epics Progress for Q3"
+          },
+          "primary_color": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Primary Color",
+            "default": "#0B2756"
+          },
+          "by_initiative": {
+            "type": "boolean",
+            "title": "By Initiative",
+            "default": false
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "builtin"
+            ],
+            "title": "Template",
+            "default": "auto"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "QuarterlyProgressWorkspaceDocument",
+        "description": "A separate agent draft; Team is derived from Labels and team_labels."
+      },
+      "QuarterlyProgressWorkspaceUpdate": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          },
+          "document": {
+            "$ref": "#/components/schemas/QuarterlyProgressWorkspaceDocument"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "document"
+        ],
+        "title": "QuarterlyProgressWorkspaceUpdate"
+      },
+      "QuarterlyProgressWorkspaceResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "document": {
+            "$ref": "#/components/schemas/QuarterlyProgressWorkspaceDocument"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "revision",
+          "document"
+        ],
+        "title": "QuarterlyProgressWorkspaceResponse"
       }
     },
     "securitySchemes": {

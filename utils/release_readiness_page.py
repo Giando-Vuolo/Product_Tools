@@ -16,7 +16,7 @@ from utils import release_checks as rc
 from utils import release_plan_helpers as rp
 
 
-NOT_RELEVANT_WINDOW_DAYS = 90
+NOT_RELEVANT_WINDOW_DAYS = rc.NOT_RELEVANT_WINDOW_DAYS
 
 
 @dataclass
