@@ -26,7 +26,7 @@ def map_epic_status_for_completion_table(status_name):
         return "In Progress"
     return "To Do"
 
-def get_custom_field_ids(server, headers, auth):
+def get_custom_field_ids(server, headers, auth, require_complete=False):
     """Queries Jira fields to find custom field IDs for Target start date and Target end date."""
     target_start_id = None
     target_end_id = None
@@ -36,8 +36,12 @@ def get_custom_field_ids(server, headers, auth):
             resp = requests.get(url, headers=headers, auth=auth, timeout=10)
         else:
             resp = requests.get(url, headers=headers, timeout=10)
+        if require_complete and resp.status_code != 200:
+            raise ValueError(f"Jira field lookup failed (HTTP {resp.status_code}).")
         if resp.status_code == 200:
             fields_list = resp.json()
+            if require_complete and not isinstance(fields_list, list):
+                raise ValueError("Jira returned invalid field metadata.")
             for f in fields_list:
                 name_lower = f.get("name", "").lower().strip()
                 field_id = f.get("id")
@@ -46,6 +50,8 @@ def get_custom_field_ids(server, headers, auth):
                 elif name_lower in ["target end date", "target end", "target_end_date", "target_end", "target enddate"]:
                     target_end_id = field_id
     except Exception as e:
+        if require_complete:
+            raise
         print(f"[JIRA Helpers] Error fetching fields list: {e}")
     return target_start_id, target_end_id
 
@@ -330,51 +336,45 @@ def fetch_epic_completion(server, token, epic_keys, epic_link_field, auth_type="
         if not issues:
             return (completion_by_epic, issue_status_counts_by_epic) if return_issue_counts else completion_by_epic
 
-        # Group child issues by their Epic key
-        epic_issues = {}
-        for issue in issues:
-            fields = issue.get("fields") or {}
-            
-            # Find which epic this issue belongs to
-            epic_key = None
-            if epic_link_field == "Parent":
-                parent = fields.get("parent") or {}
-                epic_key = parent.get("key")
-            else:
-                for cf in ["customfield_10014", "customfield_10000", "customfield_10008", "customfield_10009"]:
-                    cf_val = fields.get(cf)
-                    if cf_val:
-                        epic_key = cf_val.get("key", str(cf_val)) if isinstance(cf_val, dict) else str(cf_val)
-                        break
-            
-            if epic_key and epic_key in completion_by_epic:
-                if epic_key not in epic_issues:
-                    epic_issues[epic_key] = []
-                status_name = (fields.get("status") or {}).get("name", "To Do")
-                normalized_status = map_jira_status(status_name)
-                score = 100 if normalized_status == "Done" else 0 if normalized_status == "To Do" else 50
-                epic_issues[epic_key].append((score, status_name))
-
-        # Calculate percentage for each Epic
-        for epic_key, issues_with_status in epic_issues.items():
-            if issues_with_status:
-                scores = [score for score, _ in issues_with_status]
-                completion_by_epic[epic_key] = f"{round(sum(scores) / len(scores))}%"
-                raw_statuses = [str(status_name).strip().lower() for _, status_name in issues_with_status]
-                normalized_raw_statuses = [re.sub(r"[\s_-]+", "", status) for status in raw_statuses]
-                issue_status_counts_by_epic[epic_key] = {
-                    "Closed / Resolved": sum(status in {"closed", "resolved"} for status in raw_statuses),
-                    "To Do": sum(status == "todo" for status in normalized_raw_statuses),
-                    "In progress": sum(
-                        normalized_status not in {"closed", "resolved", "todo"}
-                        for normalized_status in normalized_raw_statuses
-                    ),
-                }
+        completion_by_epic, issue_status_counts_by_epic = aggregate_epic_completion(epic_keys, issues, epic_link_field)
 
     except Exception as e:
         logger.exception(f"fetch_epic_completion EXCEPTION: {e}")
 
     return (completion_by_epic, issue_status_counts_by_epic) if return_issue_counts else completion_by_epic
+
+def aggregate_epic_completion(epic_keys, issues, epic_link_field):
+    """Apply the Quarterly Progress completion and issue-count rules."""
+    completion = {key: "-" for key in epic_keys}
+    counts = {key: {"Closed / Resolved": 0, "To Do": 0, "In progress": 0} for key in epic_keys}
+    grouped = {}
+    for issue in issues:
+        fields = issue.get("fields") or {}
+        if epic_link_field == "Parent":
+            epic_key = (fields.get("parent") or {}).get("key")
+        else:
+            epic_key = None
+            for cf in ("customfield_10014", "customfield_10000", "customfield_10008", "customfield_10009"):
+                value = fields.get(cf)
+                if value:
+                    epic_key = value.get("key", str(value)) if isinstance(value, dict) else str(value)
+                    break
+        if epic_key in completion:
+            status_name = (fields.get("status") or {}).get("name", "To Do")
+            normalized = map_jira_status(status_name)
+            score = 100 if normalized == "Done" else 0 if normalized == "To Do" else 50
+            grouped.setdefault(epic_key, []).append((score, status_name))
+    for key, entries in grouped.items():
+        completion[key] = f"{round(sum(score for score, _ in entries) / len(entries))}%"
+        statuses = [str(status).strip().lower() for _, status in entries]
+        normalized = [re.sub(r"[\s_-]+", "", status) for status in statuses]
+        counts[key] = {
+            "Closed / Resolved": sum(status in {"closed", "resolved"} for status in statuses),
+            "To Do": sum(status == "todo" for status in normalized),
+            "In progress": sum(status not in {"closed", "resolved", "todo"} for status in normalized),
+        }
+    return completion, counts
+
 
 def _extract_parent_link_value(value):
     """Return (key, summary, issue_id) from a Jira "Parent Link" field value.
@@ -470,9 +470,9 @@ def fetch_epic_parent_links(server, token, epic_keys, auth_type="Personal Access
 
 def quarterly_epics_jql(project_key, committed_label, quarter_label):
     """JQL for the Epics of a project that carry both the committed and the quarter label."""
-    escaped_quarter_label = quarter_label.replace('"', '\\"')
-    escaped_committed_label = committed_label.replace('"', '\\"')
-    project_key = (project_key or "").strip()
+    escaped_quarter_label = quarter_label.replace("\\", "\\\\").replace('"', '\\"')
+    escaped_committed_label = committed_label.replace("\\", "\\\\").replace('"', '\\"')
+    project_key = (project_key or "").strip().replace("\\", "\\\\").replace('"', '\\"')
     proj_jql = f'project = "{project_key}" AND ' if project_key else ''
     return (
         f'{proj_jql}issuetype = Epic '
@@ -783,7 +783,8 @@ RELEASE_READINESS_FIELDS = (
 )
 
 
-def fetch_release_issues_with_comments(server, token, auth_type, email, jql, page_size=50, fields=None):
+def fetch_release_issues_with_comments(server, token, auth_type, email, jql, page_size=50, fields=None,
+                                       require_complete=False):
     """Fetch all issues for a JQL (paginated) including description, reporter and all comments.
 
     `fields` (optional, comma-separated string) overrides the requested fields; GET only.
@@ -795,6 +796,8 @@ def fetch_release_issues_with_comments(server, token, auth_type, email, jql, pag
         base = server.rstrip("/")
         issues = []
         start = 0
+        expected_total = None
+        seen_keys = set()
         while True:
             resp = requests.get(
                 f"{base}/rest/api/2/search", headers=headers, auth=auth, timeout=30,
@@ -805,6 +808,21 @@ def fetch_release_issues_with_comments(server, token, auth_type, email, jql, pag
                 return {"error": f"Jira API returned {resp.status_code}: {resp.text}"}
             data = resp.json()
             batch = data.get("issues", [])
+            if require_complete:
+                total = data.get("total")
+                if type(total) is not int or total < 0 or not isinstance(batch, list):
+                    return {"error": "Jira returned invalid pagination metadata."}
+                if expected_total is None:
+                    expected_total = total
+                if total != expected_total or total > 10000:
+                    return {"error": "Jira results changed or exceed the 10000 issue limit."}
+                for issue in batch:
+                    key = issue.get("key") if isinstance(issue, dict) else None
+                    if not isinstance(key, str) or not key or key in seen_keys:
+                        return {"error": "Jira returned duplicate or invalid issues."}
+                    seen_keys.add(key)
+                if start + len(batch) > total or (not batch and start < total):
+                    return {"error": "Jira returned incomplete results."}
             issues.extend(batch)
             start += len(batch)
             if not batch or start >= data.get("total", 0):
@@ -812,8 +830,13 @@ def fetch_release_issues_with_comments(server, token, auth_type, email, jql, pag
         for issue in issues:
             comment = (issue.get("fields") or {}).get("comment") or {}
             comments = comment.get("comments", [])
+            if require_complete and (not isinstance(comments, list) or type(comment.get("total")) is not int
+                                     or comment["total"] < len(comments)):
+                return {"error": f"Jira returned invalid comment metadata for {issue['key']}."}
             if comment.get("total", len(comments)) > len(comments):
                 all_c, c_start = [], 0
+                expected_comments = comment["total"]
+                seen_comment_ids = set()
                 while True:
                     r = requests.get(
                         f"{base}/rest/api/2/issue/{issue['key']}/comment", headers=headers, auth=auth,
@@ -823,6 +846,17 @@ def fetch_release_issues_with_comments(server, token, auth_type, email, jql, pag
                         return {"error": f"Jira API returned {r.status_code} reading comments of {issue['key']}: {r.text}"}
                     cd = r.json()
                     part = cd.get("comments", [])
+                    if require_complete and (not isinstance(part, list)
+                            or type(cd.get("total")) is not int or cd["total"] != expected_comments
+                            or expected_comments > 10000 or c_start + len(part) > expected_comments
+                            or (not part and c_start < expected_comments)):
+                        return {"error": f"Jira returned incomplete comments for {issue['key']}."}
+                    if require_complete:
+                        for item in part:
+                            comment_id = item.get("id") if isinstance(item, dict) else None
+                            if not isinstance(comment_id, str) or not comment_id or comment_id in seen_comment_ids:
+                                return {"error": f"Jira returned duplicate or invalid comments for {issue['key']}."}
+                            seen_comment_ids.add(comment_id)
                     all_c.extend(part)
                     c_start += len(part)
                     if not part or c_start >= cd.get("total", 0):

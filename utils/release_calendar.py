@@ -491,16 +491,17 @@ def prod_deploy_info(events: pd.DataFrame, version: str) -> dict:
 
 
 def target_next_releases(calendar: Calendar, today: Optional[date] = None) -> pd.DataFrame:
-    """Map upcoming Prod Deploys and descriptions to the Sprint Review table."""
+    """Map upcoming Prod Deploys and their descriptions to the Sprint Review table."""
     events = events_dataframe(calendar)
-    releases = releases_dataframe(events, today)
     cutoff = pd.Timestamp(today or date.today()) + pd.Timedelta(days=1)
-    upcoming = releases[releases["Prod Deploy"].notna() & (releases["Prod Deploy"] >= cutoff)]
-    upcoming = upcoming.sort_values(["Prod Deploy", "Version"], kind="stable")
+    upcoming = events[
+        _is_type(events["Type"], PROD_DEPLOY) & (events["Version"] != "") & (events["Start"] >= cutoff)
+    ]
+    releases = releases_dataframe(upcoming, today).sort_values(["Prod Deploy", "Version"], kind="stable")
     return pd.DataFrame([
         {"Version": row["Version"], "Target Date": row["Prod Deploy"].strftime("%Y-%m-%d"),
-         "Comments": prod_deploy_info(events, row["Version"])["description"]}
-        for _, row in upcoming.iterrows()
+         "Comments": prod_deploy_info(upcoming, row["Version"])["description"]}
+        for _, row in releases.iterrows()
     ], columns=["Version", "Target Date", "Comments"])
 
 

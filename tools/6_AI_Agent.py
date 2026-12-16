@@ -1,11 +1,11 @@
 import streamlit as st
 import os
 import json
-import requests
 import pandas as pd
 import ollama
 
 from utils.ai_helpers import get_ollama_models
+from utils.agent_api_client import build_tools, dispatch_tool
 
 st.set_page_config(page_title="AI Agent", page_icon="💬", layout="wide")
 
@@ -27,7 +27,10 @@ if "agent_messages" not in st.session_state:
                 "You can also use the search tools to retrieve information from Jira and Confluence. "
                 "CRITICAL: When a user asks you to search or gather information about a topic, you MUST call BOTH the Jira search tool AND the Confluence search tool concurrently to gather comprehensive information from both systems. Do not just search one. "
                 "After receiving results from BOTH tools, prepare a single unified report summarizing the findings from both systems, and ALWAYS provide the direct URL links to the source contents. "
-                "Always confirm with the user before actually creating a ticket in Jira."
+                "Writes return pending approval, not confirmed completion. Never claim a write completed until its approval status is completed. "
+                "Generated artifacts are returned as artifact:<id>; reuse the exact reference as pdf_base64 to request publication. "
+                "Workspace documents are separate from the UI; update them using their current revision. "
+                "Always confirm with the user before requesting a ticket in Jira."
             )
         }
     ]
@@ -35,6 +38,8 @@ if "agent_messages" not in st.session_state:
 # Credentials from session state or .env
 API_KEY = os.getenv("API_KEY", "")
 API_BASE_URL = os.getenv("LOCAL_API_URL", "http://localhost:8000").rstrip("/")
+if "agent_artifacts" not in st.session_state:
+    st.session_state.agent_artifacts = {}
 
 # ==========================================
 # TOOL DEFINITIONS (Dynamic OpenAPI Parsing)
@@ -42,98 +47,18 @@ API_BASE_URL = os.getenv("LOCAL_API_URL", "http://localhost:8000").rstrip("/")
 
 @st.cache_data
 def load_openapi_tools():
-    # Cache busted to instruct LLM to use plain text keywords instead of JQL/CQL
     try:
-        with open("openapi_copilot.json", "r") as f:
-            spec = json.load(f)
-            
-        tools = []
-        dispatch_map = {}
-        
-        for path, methods in spec.get('paths', {}).items():
-            for method, details in methods.items():
-                operation_id = details.get('operationId')
-                summary = details.get('summary', '')
-                
-                params_schema = {"type": "object", "properties": {}, "required": []}
-                req_body = details.get('requestBody', {})
-                content = req_body.get('content', {}).get('application/json', {})
-                schema_ref = content.get('schema', {}).get('$ref')
-                schema_def = {}
-                
-                if schema_ref:
-                    schema_name = schema_ref.split('/')[-1]
-                    schema_def = spec.get('components', {}).get('schemas', {}).get(schema_name, {})
-                elif 'schema' in content:
-                    schema_def = content.get('schema', {})
-                    
-                if schema_def:
-                    properties = schema_def.get('properties', {})
-                    clean_props = {}
-                    for k, v in properties.items():
-                        if '$ref' in v:
-                            continue # Skip complex types for simple LLM wrapper
-                        if v.get('type') == 'array':
-                            v['items'] = {'type': 'string'} # simplify
-                        clean_props[k] = v
-                        
-                    params_schema['properties'] = clean_props
-                    params_schema['required'] = schema_def.get('required', [])
-                    
-                tool_def = {
-                    "type": "function",
-                    "function": {
-                        "name": operation_id,
-                        "description": summary,
-                        "parameters": params_schema
-                    }
-                }
-                tools.append(tool_def)
-                dispatch_map[operation_id] = {
-                    "path": path,
-                    "method": method
-                }
-                
-        return tools, dispatch_map
-    except Exception as e:
+        with open("openapi_copilot.json", encoding="utf-8") as f:
+            return build_tools(json.load(f))
+    except (OSError, ValueError, KeyError) as e:
         st.error(f"Error loading openapi_copilot.json: {e}")
         return [], {}
 
 TOOLS_SCHEMA, DISPATCH_MAP = load_openapi_tools()
 
 def dispatch_tool_call(func_name: str, func_args: dict) -> str:
-    if func_name not in DISPATCH_MAP:
-        return f"Error: Tool {func_name} is not available in openapi_copilot.json"
-        
-    endpoint = DISPATCH_MAP[func_name]
-    url = f"{API_BASE_URL}{endpoint['path']}"
-    method = endpoint['method'].lower()
-    
-    headers = {
-        "X-API-Key": API_KEY,
-        "Content-Type": "application/json"
-    }
-    
-    try:
-        if method == "post":
-            resp = requests.post(url, headers=headers, json=func_args, timeout=120)
-        elif method == "get":
-            resp = requests.get(url, headers=headers, params=func_args, timeout=120)
-        else:
-            return f"Unsupported HTTP method: {method}"
-            
-        if resp.status_code == 200:
-            # Check if it's returning a huge base64 pdf, truncate it for LLM context
-            data = resp.json()
-            if isinstance(data, dict):
-                for key in ["pdf_base64", "pptx_base64"]:
-                    if key in data and len(data[key]) > 1000:
-                        data[key] = f"[BASE64_DATA_TRUNCATED_FOR_LLM_CONTEXT - Length: {len(data[key])}]"
-            return json.dumps(data, indent=2)
-        else:
-            return f"API Error {resp.status_code}: {resp.text}"
-    except Exception as e:
-        return f"HTTP Request failed: {str(e)}"
+    return dispatch_tool(func_name, func_args, DISPATCH_MAP, API_BASE_URL, API_KEY,
+                         st.session_state.agent_artifacts)
 
 # ==========================================
 # UI Layout
@@ -242,48 +167,34 @@ else:
         with st.chat_message("assistant"):
             with st.spinner("Thinking..."):
                 try:
-                    # Query Ollama with the current conversation history and tools
-                    response = ollama.chat(
-                        model=st.session_state.agent_selected_model,
-                        messages=st.session_state.agent_messages,
-                        tools=TOOLS_SCHEMA,
-                    )
-                    
-                    # 1. First, check if the model wants to call tools
-                    if response.message.tool_calls:
-                        # Add the model's intermediate tool_call message to history
+                    for _ in range(6):
+                        response = ollama.chat(
+                            model=st.session_state.agent_selected_model,
+                            messages=st.session_state.agent_messages,
+                            tools=TOOLS_SCHEMA,
+                        )
                         st.session_state.agent_messages.append(response.message)
-                        
+                        if not response.message.tool_calls:
+                            st.markdown(response.message.content or "")
+                            break
                         for tool_call in response.message.tool_calls:
                             func_name = tool_call.function.name
-                            func_args = tool_call.function.arguments
-                            
                             st.write(f"🔧 Invoking tool: **{func_name}**")
-                            
-                            tool_result = dispatch_tool_call(func_name, func_args)
-                                
-                            # Append tool result back to the conversation thread
-                            tool_msg = {
-                                "role": "tool",
-                                "name": func_name,
-                                "content": tool_result
-                            }
-                            st.session_state.agent_messages.append(tool_msg)
+                            tool_result = dispatch_tool_call(func_name, tool_call.function.arguments)
+                            st.session_state.agent_messages.append({
+                                "role": "tool", "name": func_name, "content": tool_result})
                             render_tool_output(func_name, tool_result)
-                        
-                        # 2. Query Ollama again to formulate the final answer using the tool output
-                        with st.spinner("Formulating final response..."):
-                            final_response = ollama.chat(
-                                model=st.session_state.agent_selected_model,
-                                messages=st.session_state.agent_messages
-                            )
-                            st.markdown(final_response.message.content)
-                            st.session_state.agent_messages.append(final_response.message)
                     else:
-                        # Model replied normally without tools
-                        st.markdown(response.message.content)
-                        st.session_state.agent_messages.append(response.message)
+                        message = "Stopped after six tool rounds. Review the results before continuing."
+                        st.warning(message)
+                        st.session_state.agent_messages.append({"role": "assistant", "content": message})
                         
                 except Exception as e:
                     st.error(f"Error interacting with Ollama: {str(e)}")
                     st.session_state.agent_messages.append({"role": "assistant", "content": f"Sorry, I encountered an error: {str(e)}"})
+
+    if st.session_state.agent_artifacts:
+        with st.sidebar.expander("Generated agent documents"):
+            for reference, artifact in st.session_state.agent_artifacts.items():
+                st.download_button(f"Download {reference}", artifact["data"], artifact["filename"],
+                                   mime=artifact["mime"], key=f"download_{reference}")

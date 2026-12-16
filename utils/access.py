@@ -56,3 +56,9 @@ def check_access_password(provided: str | None, expected: str | None) -> bool:
         return False
     return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
 
+
+def agent_approval_password_configured(password: str, api_key: str, remote_password: str) -> bool:
+    """Whether the separate approval password can unlock the host UI."""
+    return len(password) >= 32 and not any(
+        check_access_password(password, other) for other in (api_key, remote_password)
+    )

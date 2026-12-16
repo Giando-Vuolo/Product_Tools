@@ -4,7 +4,7 @@ import os
 import io
 import re
 import base64
-import streamlit as st
+from functools import partial
 from html import unescape
 from datetime import datetime
 from urllib.parse import quote
@@ -66,7 +66,7 @@ def add_custom_bug_display_column(df, name, labels):
     return out
 
 
-def build_bugs_table_data(bugs_df, custom_col, styles):
+def build_bugs_table_data(bugs_df, custom_col, styles, selected_labels=None, jira_server=None):
     """Build (rows, col_widths) for the Bugs / Planned Bugs PDF tables.
     custom_col: None or (name, labels). styles: header, header_center, body, body_bold, body_center."""
     has_custom_col = custom_col is not None
@@ -81,7 +81,7 @@ def build_bugs_table_data(bugs_df, custom_col, styles):
     if has_custom_col:
         header_row.insert(5, Paragraph(custom_col[0], styles["header"]))
     data = [header_row]
-    sorted_bugs = sort_items_by_label_priority(bugs_df, ["Epic", "Key"])
+    sorted_bugs = sort_items_by_label_priority(bugs_df, ["Epic", "Key"], selected_labels)
     last_epic = None
     for _, row in sorted_bugs.iterrows():
         epic_val = str(row['Epic']).strip() if pd.notna(row['Epic']) else "-"
@@ -105,11 +105,11 @@ def build_bugs_table_data(bugs_df, custom_col, styles):
             epic_cell = Paragraph(display_epic, styles["body"])
         row_data = [
             epic_cell,
-            get_jira_link_paragraph(row['Key'], styles["body_bold"]),
+            get_jira_link_paragraph(row['Key'], styles["body_bold"], jira_server),
             Paragraph(str(row['Summary']), styles["body"]),
             Paragraph(format_status_with_emoji(row['Status']), styles["body_center"]),
             Paragraph(fv_val, styles["body"]),
-            Paragraph(get_team_label(row.get('Labels', '')), styles["body"]),
+            Paragraph(get_team_label(row.get('Labels', ''), selected_labels), styles["body"]),
         ]
         if has_custom_col:
             row_data.insert(5, Paragraph(get_custom_label(row.get('Labels', ''), custom_col[1]), styles["body"]))
@@ -123,6 +123,8 @@ def build_bugs_table_data(bugs_df, custom_col, styles):
 
 def build_sprint_review_pdf(overview_df, outlook_df, config):
     pdf_buffer = io.BytesIO()
+    selected_labels = config.get("sprint_review_label_order") or []
+    jira_server = config.get("jira_server") or ""
     
     # Setup document geometry for landscape presentation slide format
     doc = SimpleDocTemplate(
@@ -293,9 +295,9 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
 
     # --- STARTING COVER PAGE ---
     sprint_num = "Sprint 14"
-    if 'sprint_number' in st.session_state and str(config.get('sprint_number')).strip() != "":
+    if str(config.get('sprint_number') or '').strip():
         sprint_num = str(config.get('sprint_number')).strip()
-    elif 'ov_sprint_num' in st.session_state and str(config.get('ov_sprint_num')).strip() != "":
+    elif str(config.get('ov_sprint_num') or '').strip():
         sprint_num = f"Sprint {config.get('ov_sprint_num')}"
         
     from datetime import datetime
@@ -357,7 +359,7 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
                 Paragraph("Team", cell_header_style)
             ]]
             
-            sorted_topics = sort_items_by_type_and_epic(topics_ov)
+            sorted_topics = sort_items_by_type_and_epic(topics_ov, selected_labels)
             
             last_epic = None
             for _, row in sorted_topics.iterrows():
@@ -384,11 +386,11 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
                     
                 table_data.append([
                     epic_cell,
-                    get_jira_link_paragraph(row['Key'], cell_body_bold_style),
+                    get_jira_link_paragraph(row['Key'], cell_body_bold_style, jira_server),
                     Paragraph(str(row['Summary']), cell_body_style),
                     Paragraph(format_status_with_emoji(row['Status']), cell_body_center_style),
                     Paragraph(fv_val, cell_body_style),
-                    Paragraph(get_team_label(row.get('Labels', '')), cell_body_style)
+                    Paragraph(get_team_label(row.get('Labels', ''), selected_labels), cell_body_style)
                 ])
                 
             topics_table = Table(
@@ -427,7 +429,7 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
                     "header": cell_header_style, "header_center": cell_header_center_style,
                     "body": cell_body_style, "body_bold": cell_body_bold_style,
                     "body_center": cell_body_center_style,
-                }
+                }, selected_labels, jira_server
             )
             bugs_table = Table(
                 bug_data,
@@ -459,9 +461,9 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
         if df_ext is not None and not df_ext.empty:
             df_render = df_ext.drop(columns=["Select"]) if "Select" in df_ext.columns else df_ext.copy()
             if t.get("sort_by_team"):
-                df_render = sort_items_by_label_priority(df_render, ["Key"])
+                df_render = sort_items_by_label_priority(df_render, ["Key"], selected_labels)
                 if "Labels" in df_render.columns:
-                    df_render["Team"] = df_render["Labels"].apply(get_team_label)
+                    df_render["Team"] = df_render["Labels"].apply(lambda labels: get_team_label(labels, selected_labels))
                     df_render = df_render[[column for column in df_render.columns if column != "Team"] + ["Team"]]
             hidden_cols = t.get("hidden_cols", [])
             df_render = df_render.drop(columns=[col for col in hidden_cols if col in df_render.columns])
@@ -470,6 +472,7 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
             extra_blocks = build_custom_extra_table_pdf_block(
                 df_render, primary_color, styles, is_landscape=True,
                 quarterly_progress=t.get("table_type") == "quarterly_epic_progress",
+                selected_labels=selected_labels, jira_server=jira_server,
             )
             if extra_blocks:
                 story.append(SmartKeepTogether([
@@ -479,7 +482,8 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
 
     # 2c. Product Demos Presenters (Moved before Outlook!)
     if overview_df is not None and not overview_df.empty:
-        demo_blocks = build_demos_pdf_block(overview_df, primary_color, styles, sub_section_style=sub_section_title_style, is_landscape=True)
+        demo_blocks = build_demos_pdf_block(overview_df, primary_color, styles, sub_section_style=sub_section_title_style,
+                                            is_landscape=True, selected_labels=selected_labels, jira_server=jira_server)
         if demo_blocks:
             story.extend(demo_blocks)
             story.append(Spacer(1, 15))
@@ -491,9 +495,9 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
         if df_ext is not None and not df_ext.empty:
             df_render = df_ext.drop(columns=["Select"]) if "Select" in df_ext.columns else df_ext.copy()
             if t.get("sort_by_team"):
-                df_render = sort_items_by_label_priority(df_render, ["Key"])
+                df_render = sort_items_by_label_priority(df_render, ["Key"], selected_labels)
                 if "Labels" in df_render.columns:
-                    df_render["Team"] = df_render["Labels"].apply(get_team_label)
+                    df_render["Team"] = df_render["Labels"].apply(lambda labels: get_team_label(labels, selected_labels))
                     df_render = df_render[[column for column in df_render.columns if column != "Team"] + ["Team"]]
             hidden_cols = t.get("hidden_cols", [])
             df_render = df_render.drop(columns=[col for col in hidden_cols if col in df_render.columns])
@@ -502,6 +506,7 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
             extra_blocks = build_custom_extra_table_pdf_block(
                 df_render, primary_color, styles, is_landscape=True,
                 quarterly_progress=t.get("table_type") == "quarterly_epic_progress",
+                selected_labels=selected_labels, jira_server=jira_server,
             )
             if extra_blocks:
                 story.append(SmartKeepTogether([
@@ -523,7 +528,8 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
                       if name not in vanguard_kpi_names and name not in sbom_names and name not in sonar_names]
         kpi_df = sprint_kpi_summary_df(table_kpis, metrics)
         summary_title = [Paragraph("Sprint KPI Summary:", section_title_style), Spacer(1, 10)]
-        kpi_blocks = (build_custom_extra_table_pdf_block(kpi_df, primary_color, styles, is_landscape=True)
+        kpi_blocks = (build_custom_extra_table_pdf_block(kpi_df, primary_color, styles, is_landscape=True,
+                                                         selected_labels=selected_labels, jira_server=jira_server)
                       if not kpi_df.empty else [])
         quality = metrics.get("quality") or {}
         sonar_card = build_sonar_card_pdf_block(
@@ -573,7 +579,7 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
                 Paragraph("Team", cell_header_style)
             ]]
             
-            sorted_outlook = sort_items_by_type_and_epic(topics_ot)
+            sorted_outlook = sort_items_by_type_and_epic(topics_ot, selected_labels)
             
             last_epic = None
             for _, row in sorted_outlook.iterrows():
@@ -600,11 +606,11 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
                     
                 table_data_outlook.append([
                     epic_cell,
-                    get_jira_link_paragraph(row['Key'], cell_body_bold_style),
+                    get_jira_link_paragraph(row['Key'], cell_body_bold_style, jira_server),
                     Paragraph(str(row['Summary']), cell_body_style),
                     Paragraph(format_status_with_emoji(row['Status']), cell_body_center_style),
                     Paragraph(fv_val, cell_body_style),
-                    Paragraph(get_team_label(row.get('Labels', '')), cell_body_style)
+                    Paragraph(get_team_label(row.get('Labels', ''), selected_labels), cell_body_style)
                 ])
                 
             outlook_table = Table(
@@ -643,7 +649,7 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
                     "header": cell_header_style, "header_center": cell_header_center_style,
                     "body": cell_body_style, "body_bold": cell_body_bold_style,
                     "body_center": cell_body_center_style,
-                }
+                }, selected_labels, jira_server
             )
             bugs_outlook_table = Table(
                 bug_data_outlook,
@@ -677,7 +683,10 @@ def build_sprint_review_pdf(overview_df, outlook_df, config):
             if rel_blocks:
                 story.append(SmartKeepTogether(target_release_flowables + rel_blocks))
             
-    doc.build(story, canvasmaker=NumberedCanvas, onFirstPage=draw_background_landscape, onLaterPages=draw_background_landscape)
+    background = partial(draw_background_landscape, primary_color_hex=primary_color_hex or "#3B82F6")
+    branding = {key: config.get(key) for key in ("primary_color", "project_name", "sr_logo_temp_path", "rn_logo_temp_path")}
+    doc.build(story, canvasmaker=partial(NumberedCanvas, branding=branding),
+              onFirstPage=background, onLaterPages=background)
     pdf_buffer.seek(0)
     return pdf_buffer
 

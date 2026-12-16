@@ -108,11 +108,12 @@ def extract_numeric_version(v_val):
     return ""
 
 # Helper to place items with selected team labels first, in the selected order.
-def sort_items_by_label_priority(df, secondary_columns):
+def sort_items_by_label_priority(df, secondary_columns, selected_labels=None):
     if df is None or df.empty:
         return df
 
-    selected_labels = st.session_state.get("sprint_review_label_order", [])
+    if selected_labels is None:
+        selected_labels = st.session_state.get("sprint_review_label_order", [])
     if not selected_labels:
         env_labels = os.getenv("TEAM_LABELS", "")
         if env_labels:
@@ -135,9 +136,10 @@ def sort_items_by_label_priority(df, secondary_columns):
     df_copy = df_copy.sort_values(by=["_label_sort_order"] + secondary_columns, kind="stable")
     return df_copy.drop(columns=["_label_sort_order"])
 
-def get_team_label(labels):
+def get_team_label(labels, selected_labels=None):
     """Return the first selected team label assigned to an item."""
-    selected_labels = st.session_state.get("sprint_review_label_order", [])
+    if selected_labels is None:
+        selected_labels = st.session_state.get("sprint_review_label_order", [])
     if not selected_labels:
         env_labels = os.getenv("TEAM_LABELS", "")
         if env_labels:
@@ -155,11 +157,11 @@ def get_custom_label(labels, target_labels):
     return next((label for label in target_labels if label.strip().lower() in item_labels), "-")
 
 # Helper to sort items by selected team label, then Type order (User Story -> Task -> Technical Task) and Epic
-def sort_items_by_type_and_epic(df):
+def sort_items_by_type_and_epic(df, selected_labels=None):
     if df is None or df.empty:
         return df
     if 'Type' not in df.columns:
-        return sort_items_by_label_priority(df, ["Epic", "Key"])
+        return sort_items_by_label_priority(df, ["Epic", "Key"], selected_labels)
         
     def get_sort_order(item_type):
         val = str(item_type).strip().lower()
@@ -176,14 +178,15 @@ def sort_items_by_type_and_epic(df):
             
     df_copy = df.copy()
     df_copy['_type_sort_order'] = df_copy['Type'].apply(get_sort_order)
-    df_copy = sort_items_by_label_priority(df_copy, ['Epic', '_type_sort_order', 'Key'])
+    df_copy = sort_items_by_label_priority(df_copy, ['Epic', '_type_sort_order', 'Key'], selected_labels)
     return df_copy.drop(columns=['_type_sort_order'])
 
 # ---------------------------------------------------------
 # 5. PDF Generation Custom Canvas & Background Callbacks (Header, Footer, Branding)
 # ---------------------------------------------------------
-def draw_background_landscape(canvas_obj, doc_obj):
-    primary_color_hex = st.session_state.primary_color
+def draw_background_landscape(canvas_obj, doc_obj, primary_color_hex=None):
+    if primary_color_hex is None:
+        primary_color_hex = st.session_state.primary_color
     primary_color = hex_to_reportlab_color(primary_color_hex)
     
     canvas_obj.saveState()
@@ -224,6 +227,7 @@ def draw_background_landscape(canvas_obj, doc_obj):
 class NumberedCanvas(canvas.Canvas):
     def __init__(self, *args, **kwargs):
         self._header_title = kwargs.pop("header_title", None)
+        self._branding = kwargs.pop("branding", None)
         super().__init__(*args, **kwargs)
         self._saved_page_states = []
 
@@ -240,10 +244,11 @@ class NumberedCanvas(canvas.Canvas):
         super().save()
 
     def draw_page_decorations(self, page_count):
-        primary_color_hex = st.session_state.primary_color
+        branding = self._branding if self._branding is not None else st.session_state
+        primary_color_hex = branding.get("primary_color")
         primary_color = hex_to_reportlab_color(primary_color_hex)
-        project_name = st.session_state.project_name
-        logo_path = st.session_state.get('sr_logo_temp_path') or st.session_state.get('rn_logo_temp_path')
+        project_name = branding.get("project_name", "")
+        logo_path = branding.get('sr_logo_temp_path') or branding.get('rn_logo_temp_path')
         
         self.saveState()
         
@@ -312,9 +317,10 @@ class NumberedCanvas(canvas.Canvas):
         self.restoreState()
 
 # Helper to build "Apartado de Demos" block (common to both PDFs if items are selected)
-def build_demos_pdf_block(df, primary_color, styles, sub_section_style=None, is_landscape=False):
+def build_demos_pdf_block(df, primary_color, styles, sub_section_style=None, is_landscape=False,
+                          selected_labels=None, jira_server=None):
     demo_items = df[df["Demo"] == True] if "Demo" in df.columns else pd.DataFrame()
-    demo_items = sort_items_by_label_priority(demo_items, ["Epic", "Key"])
+    demo_items = sort_items_by_label_priority(demo_items, ["Epic", "Key"], selected_labels)
     if demo_items.empty:
         return []
     block_elements = []
@@ -394,11 +400,11 @@ def build_demos_pdf_block(df, primary_color, styles, sub_section_style=None, is_
     for _, row in demo_items.iterrows():
         presenter = str(row['Assignee']) if pd.notna(row['Assignee']) and str(row['Assignee']).strip() != "" else "Unassigned"
         table_data.append([
-            get_jira_link_paragraph(row['Key'], cell_body_bold_style),
+            get_jira_link_paragraph(row['Key'], cell_body_bold_style, jira_server),
             Paragraph(str(row['Summary']), cell_body_style),
             Paragraph(str(row['Epic']), cell_body_style),
             Paragraph(presenter, cell_body_bold_style),
-            Paragraph(get_team_label(row.get('Labels', '')), cell_body_style)
+            Paragraph(get_team_label(row.get('Labels', ''), selected_labels), cell_body_style)
         ])
         
     # Col Widths: Total = 504pt (Portrait) or 684pt (Landscape)
@@ -515,8 +521,10 @@ def build_next_releases_pdf_block(df, primary_color, styles, is_landscape=False)
     
     return block_elements
 
-def get_jira_link_paragraph(ticket_key, style):
-    jira_server = st.session_state.get('jira_server', '').rstrip('/')
+def get_jira_link_paragraph(ticket_key, style, jira_server=None):
+    if jira_server is None:
+        jira_server = st.session_state.get('jira_server', '')
+    jira_server = jira_server.rstrip('/')
     key_str = str(ticket_key).strip() if pd.notna(ticket_key) else ""
     if jira_server and key_str and key_str != "-":
         link_url = f"{jira_server}/browse/{key_str}"
@@ -582,7 +590,8 @@ def get_progress_bar_drawing(pct_val, primary_color, width=48, height=18):
     return d
 
 # Helper function to dynamically build and format an uploaded custom table (non-Jira) in both landscape and portrait PDFs
-def build_custom_extra_table_pdf_block(df, primary_color, styles, is_landscape=False, quarterly_progress=False):
+def build_custom_extra_table_pdf_block(df, primary_color, styles, is_landscape=False, quarterly_progress=False,
+                                       selected_labels=None, jira_server=None):
     if df is None or df.empty:
         return []
         
@@ -592,7 +601,7 @@ def build_custom_extra_table_pdf_block(df, primary_color, styles, is_landscape=F
         from utils.quarterly_planner_helpers import quarterly_progress_table_view, PROGRESS_COUNTS_COLUMN
         df = quarterly_progress_table_view(df)
     if "Labels" in df.columns:
-        df["Team"] = df["Labels"].apply(get_team_label)
+        df["Team"] = df["Labels"].apply(lambda labels: get_team_label(labels, selected_labels))
         df = df[[column for column in df.columns if column != "Team"] + ["Team"]]
     
     # Dynamic styling matching the presentation grade
@@ -676,10 +685,11 @@ def build_custom_extra_table_pdf_block(df, primary_color, styles, is_landscape=F
                 else:
                     row_data.append(Paragraph(str(val) if pd.notna(val) and str(val).strip() != "" else "-", cell_body_center_style))
             elif c_clean == "key":
-                row_data.append(get_jira_link_paragraph(val, cell_body_bold_style))
+                row_data.append(get_jira_link_paragraph(val, cell_body_bold_style, jira_server))
             elif quarterly_progress and c_clean == "parent link":
                 from utils.quarterly_planner_helpers import _quarterly_jira_link_text
-                row_data.append(Paragraph(_quarterly_jira_link_text(val, st.session_state.get("jira_server", "")), cell_body_style))
+                server = st.session_state.get("jira_server", "") if jira_server is None else jira_server
+                row_data.append(Paragraph(_quarterly_jira_link_text(val, server), cell_body_style))
             elif c_clean == "version":
                 row_data.append(Paragraph(str(val) if pd.notna(val) else "", cell_body_bold_style))
             else:

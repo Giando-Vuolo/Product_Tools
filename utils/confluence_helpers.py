@@ -122,7 +122,8 @@ def get_confluence_page(server, token, auth_type, email, page_id):
         return {"error": f"Exception while reading Confluence page: {e}"}
 
 
-def list_child_pages(server, token, auth_type, email, parent_id, page_size=50, max_pages=50):
+def list_child_pages(server, token, auth_type, email, parent_id, page_size=50, max_pages=50,
+                     require_complete=False):
     """List DIRECT child pages of parent_id, following pagination. Never raises.
 
     Returns {"results": [{"id", "title", "url"}]} or {"error": str}.
@@ -132,6 +133,7 @@ def list_child_pages(server, token, auth_type, email, parent_id, page_size=50, m
     try:
         base_url, headers, auth = _confluence_base_and_auth(server, token, auth_type, email)
         results = []
+        seen_ids = set()
         start = 0
         for _ in range(max_pages):
             resp = requests.get(f"{base_url}/rest/api/content/{parent_id}/child/page", headers=headers,
@@ -144,12 +146,21 @@ def list_child_pages(server, token, auth_type, email, parent_id, page_size=50, m
             batch = data.get("results") or []
             links = data.get("_links") or {}
             for c in batch:
+                page_id = str(c.get("id", ""))
+                if require_complete and (not page_id or page_id in seen_ids):
+                    return {"error": "Confluence returned duplicate or invalid child pages."}
+                seen_ids.add(page_id)
                 webui = (c.get("_links") or {}).get("webui", "")
-                results.append({"id": str(c.get("id", "")), "title": c.get("title", ""),
+                results.append({"id": page_id, "title": c.get("title", ""),
                                 "url": f"{base_url}{webui}" if webui else ""})
+            if not batch and "next" in links and require_complete:
+                return {"error": "Confluence returned an empty page before the end of the results."}
             if not batch or "next" not in links:
                 break
             start += len(batch)
+        else:
+            if require_complete:
+                return {"error": "Confluence pagination limit reached; results may be incomplete."}
         return {"results": results}
     except Exception as e:
         return {"error": f"Exception while listing child pages: {e}"}
