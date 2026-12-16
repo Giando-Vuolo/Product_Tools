@@ -1,11 +1,15 @@
 """Sprint KPIs calculated from Sprint Review (Ingestion button) and shown in the Workbook step."""
 from datetime import datetime
+import json
 from pathlib import Path
 
 import pandas as pd
+from pypdf import PdfReader
 from streamlit.testing.v1 import AppTest
 
 from utils import kpi_helpers as kh
+from utils import pdf_helpers
+from utils.sprint_review_helpers import build_sprint_review_pdf
 
 PAGE = str(Path(__file__).resolve().parents[1] / "tools" / "2_Sprint_Review.py")
 
@@ -106,9 +110,178 @@ def test_workbook_shows_calculated_kpis():
     at.run()
 
     assert not at.exception
-    labels = {m.label: m.value for m in at.metric}
-    assert labels.get("Committed SP (at Start)") == "8"
-    assert labels.get("Committed") == "2"
+    table = next(df.value for df in at.dataframe if "In PDF" in df.value.columns).set_index("KPI")
+    assert table.loc["Committed SP (at Start)", "Value"] == "8"
+    assert table.loc["Committed", "Value"] == "2"
+
+
+def _edit_kpi_selection(at, rows):
+    states = at._tree.get_widget_states()
+    widget = states.widgets.add()
+    widget.id = next(df.proto.id for df in at.dataframe if "In PDF" in df.value.columns)
+    widget.string_value = json.dumps({"edited_rows": rows, "added_rows": [], "deleted_rows": []})
+    at._run(states)
+    assert not at.exception
+
+
+def test_workbook_pdf_checkboxes_sync_with_ingestion_and_preserve_values(monkeypatch, tmp_path):
+    monkeypatch.setattr("utils.persistence.DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *args, **kwargs: False)
+    at = AppTest.from_file(PAGE, default_timeout=60)
+    at.session_state["current_sprint_metrics"] = {
+        "items": {"Committed": "2", "Delivered": "3"}, "quality": {}}
+    at.session_state["include_sprint_kpis"] = True
+    at.session_state["sprint_kpi_selection"] = ["Committed"]
+    at.session_state["active_tab"] = "✍️ Workbook"
+    at.run()
+    table = next(df.value for df in at.dataframe if "In PDF" in df.value.columns)
+    committed = str(table.index[table["KPI"] == "Committed"][0])
+    delivered = str(table.index[table["KPI"] == "Delivered"][0])
+    _edit_kpi_selection(at, {committed: {"In PDF": False}, delivered: {"In PDF": True}})
+    assert at.session_state["sprint_kpi_selection"] == ["Delivered"]
+    assert at.session_state["current_sprint_metrics"]["items"]["Committed"] == "2"
+    table = next(df.value for df in at.dataframe if "In PDF" in df.value.columns).set_index("KPI")
+    assert not table.loc["Committed", "In PDF"] and table.loc["Delivered", "In PDF"]
+    at.session_state["active_tab"] = "🔌 Ingestion"
+    at.run()
+    assert at.multiselect(key="sprint_kpi_selection_widget").value == ["Delivered"]
+    at.session_state["active_tab"] = "✍️ Workbook"
+    at.run()
+    table = next(df.value for df in at.dataframe if "In PDF" in df.value.columns)
+    delivered = str(table.index[table["KPI"] == "Delivered"][0])
+    _edit_kpi_selection(at, {delivered: {"In PDF": False}})
+    assert at.session_state["sprint_kpi_selection"] == []
+    at.session_state["active_tab"] = "🔌 Ingestion"
+    at.run()
+    assert at.multiselect(key="sprint_kpi_selection_widget").value == []
+
+
+def test_checking_workbook_kpi_enables_pdf_section(monkeypatch, tmp_path):
+    monkeypatch.setattr("utils.persistence.DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *args, **kwargs: False)
+    at = AppTest.from_file(PAGE, default_timeout=60)
+    at.session_state["current_sprint_metrics"] = {"items": {"Committed": "2"}, "quality": {}}
+    at.session_state["include_sprint_kpis"] = False
+    at.session_state["sprint_kpi_selection"] = []
+    at.session_state["active_tab"] = "✍️ Workbook"
+    at.run()
+    table = next(df.value for df in at.dataframe if "In PDF" in df.value.columns)
+    index = str(table.index[table["KPI"] == "Committed"][0])
+    _edit_kpi_selection(at, {index: {"In PDF": True}})
+    assert at.session_state["include_sprint_kpis"]
+    assert at.session_state["sprint_kpi_selection"] == ["Committed"]
+    at.session_state["active_tab"] = "🔌 Ingestion"
+    at.run()
+    assert at.checkbox(key="include_sprint_kpis_widget").value
+
+
+def test_workbook_deletion_updates_pdf_selection_and_restores_rows(monkeypatch, tmp_path):
+    monkeypatch.setattr("utils.persistence.DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *args, **kwargs: False)
+    at = AppTest.from_file(PAGE, default_timeout=60)
+    at.session_state["current_sprint_metrics"] = {
+        "sprint_name": "Sprint 42", "total_sp": "8",
+        "items": {"Committed": "2", "Delivered": "3"}, "quality": {}}
+    at.session_state["include_sprint_kpis"] = True
+    at.session_state["sprint_kpi_selection"] = ["Committed", "Delivered"]
+    at.session_state["active_tab"] = "✍️ Workbook"
+    at.run()
+    table = next(df.value for df in at.dataframe if "In PDF" in df.value.columns)
+    indices = [str(table.index[table["KPI"] == name][0]) for name in ("Committed", "Delivered")]
+    _edit_kpi_selection(at, {index: {"Select": True} for index in indices})
+    assert not at.button(key="btn_delete_sprint_kpis").disabled
+    at.button(key="btn_delete_sprint_kpis").click().run()
+    assert not at.exception
+    table = next(df.value for df in at.dataframe if "In PDF" in df.value.columns)
+    assert "Committed" not in table["KPI"].values and "Delivered" not in table["KPI"].values
+    assert at.session_state["sprint_kpi_selection"] == []
+    assert at.session_state["current_sprint_metrics"]["items"]["Committed"] == "2"
+    at.session_state["active_tab"] = "🔌 Ingestion"
+    at.run()
+    assert at.session_state["sprint_kpi_selection"] == []
+    assert at.multiselect(key="sprint_kpi_selection_widget").value == []
+    at.session_state["active_tab"] = "✍️ Workbook"
+    at.run()
+    at.button(key="btn_restore_sprint_kpis").click().run()
+    assert not at.exception
+    table = next(df.value for df in at.dataframe if "In PDF" in df.value.columns)
+    assert set(table.loc[table["In PDF"], "KPI"]) == {"Committed", "Delivered"}
+
+
+def test_selecting_deleted_kpi_in_ingestion_restores_its_row(monkeypatch, tmp_path):
+    monkeypatch.setattr("utils.persistence.DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *args, **kwargs: False)
+    at = AppTest.from_file(PAGE, default_timeout=60)
+    at.session_state["current_sprint_metrics"] = {"items": {"Committed": "2"}, "quality": {}}
+    at.session_state["include_sprint_kpis"] = True
+    at.session_state["sprint_kpi_selection"] = []
+    at.session_state["sr_hidden_kpis"] = ["Committed"]
+    at.session_state["sr_deleted_pdf_kpis"] = ["Committed"]
+    at.run()
+    at.multiselect(key="sprint_kpi_selection_widget").set_value(["Committed"]).run()
+    assert not at.exception
+    assert at.session_state["sr_hidden_kpis"] == []
+    at.session_state["active_tab"] = "✍️ Workbook"
+    at.run()
+    table = next(df.value for df in at.dataframe if "In PDF" in df.value.columns)
+    assert table.loc[table["KPI"] == "Committed", "In PDF"].iloc[0]
+
+
+def test_deleted_kpi_is_excluded_from_actual_pdf(monkeypatch, tmp_path):
+    class State(dict):
+        __getattr__ = dict.__getitem__
+
+    monkeypatch.setattr("utils.persistence.DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *args, **kwargs: False)
+    at = AppTest.from_file(PAGE, default_timeout=60)
+    at.session_state["current_sprint_metrics"] = {
+        "items": {"Committed": "2", "Delivered": "3"}, "quality": {}}
+    at.session_state["include_sprint_kpis"] = True
+    at.session_state["sprint_kpi_selection"] = ["Committed", "Delivered"]
+    at.session_state["active_tab"] = "✍️ Workbook"
+    at.run()
+    table = next(df.value for df in at.dataframe if "In PDF" in df.value.columns)
+    index = str(table.index[table["KPI"] == "Committed"][0])
+    _edit_kpi_selection(at, {index: {"Select": True}})
+    at.button(key="btn_delete_sprint_kpis").click().run()
+    assert not at.exception
+
+    monkeypatch.setattr(pdf_helpers.st, "session_state", State(primary_color="#1E3A8A", project_name="Test"))
+    items = pd.DataFrame([{"Select": False, "Type": "Story", "Key": "P-1", "Summary": "Topic",
+                           "Status": "Done", "Epic": "Epic", "Fix Version": "1.0", "Labels": ""}])
+    config = {"include_sprint_kpis": True, "sprint_kpi_selection": at.session_state["sprint_kpi_selection"],
+              "current_sprint_metrics": at.session_state["current_sprint_metrics"], "custom_tables": [],
+              "next_release_df": None, "primary_color": "#1E3A8A", "project_name": "Test", "sprint_number": "1"}
+    text = "\n".join(page.extract_text() or "" for page in PdfReader(build_sprint_review_pdf(items, items, config)).pages)
+    assert "Delivered" in text
+    assert "Committed" not in text
+
+
+def test_workbook_pdf_checkbox_controls_generated_pdf(monkeypatch, tmp_path):
+    class State(dict):
+        __getattr__ = dict.__getitem__
+
+    monkeypatch.setattr("utils.persistence.DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *args, **kwargs: False)
+    at = AppTest.from_file(PAGE, default_timeout=60)
+    at.session_state["current_sprint_metrics"] = {
+        "items": {"Committed": "2", "Delivered": "3"}, "quality": {}}
+    at.session_state["include_sprint_kpis"] = True
+    at.session_state["sprint_kpi_selection"] = ["Committed", "Delivered"]
+    at.session_state["active_tab"] = "✍️ Workbook"
+    at.run()
+    table = next(df.value for df in at.dataframe if "In PDF" in df.value.columns)
+    committed = str(table.index[table["KPI"] == "Committed"][0])
+    _edit_kpi_selection(at, {committed: {"In PDF": False}})
+    config = {"include_sprint_kpis": at.session_state["include_sprint_kpis"],
+              "sprint_kpi_selection": at.session_state["sprint_kpi_selection"],
+              "current_sprint_metrics": at.session_state["current_sprint_metrics"], "custom_tables": [],
+              "next_release_df": None, "primary_color": "#1E3A8A", "project_name": "Test", "sprint_number": "1"}
+    monkeypatch.setattr(pdf_helpers.st, "session_state", State(primary_color="#1E3A8A", project_name="Test"))
+    items = pd.DataFrame([{"Select": False, "Type": "Story", "Key": "P-1", "Summary": "Topic",
+                           "Status": "Done", "Epic": "Epic", "Fix Version": "1.0", "Labels": ""}])
+    text = "\n".join(page.extract_text() or "" for page in PdfReader(build_sprint_review_pdf(items, items, config)).pages)
+    assert "Delivered" in text and "Committed" not in text
 
 
 def test_workbook_kpis_are_a_tab():

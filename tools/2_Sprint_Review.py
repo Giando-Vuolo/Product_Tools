@@ -85,12 +85,10 @@ def save_sprint_review_label_order():
 
 def rebuild_current_sprint_kpi_df():
     """Rebuild the KPI summary table from the current sprint metrics and selected KPI config."""
-    selection = st.session_state.get("sprint_kpi_selection") or default_sprint_review_kpis()
+    selection = st.session_state.get("sprint_kpi_selection", default_sprint_review_kpis())
     if isinstance(selection, str):
         selection = [selection]
     valid_selection = [name for name in selection if name in SPRINT_REVIEW_KPI_OPTIONS]
-    if not valid_selection:
-        valid_selection = default_sprint_review_kpis()
     st.session_state.sprint_kpi_selection = valid_selection
     metrics = st.session_state.get("current_sprint_metrics") or {}
     st.session_state.current_sprint_kpi_df = sprint_kpi_summary_df(valid_selection, metrics)
@@ -113,8 +111,30 @@ def kpi_source_enabled(key):
     return bool(st.session_state.get(f"kpi_src_{key}", True)) and _KPI_SOURCE_CONFIGURED[key]()
 
 
+def sync_workbook_kpi_pdf_selection(editor_key, names):
+    edits = st.session_state.get(editor_key, {}).get("edited_rows", {})
+    selection = list(st.session_state.get("sprint_kpi_selection", []))
+    changed = False
+    for index, columns in edits.items():
+        position = int(index)
+        if "In PDF" not in columns or not 0 <= position < len(names):
+            continue
+        name = names[position]
+        if columns["In PDF"]:
+            if name not in selection:
+                selection.append(name)
+            st.session_state.include_sprint_kpis = True
+        else:
+            selection = [selected for selected in selection if selected != name]
+        changed = True
+    if changed:
+        st.session_state.sprint_kpi_selection = selection
+        rebuild_current_sprint_kpi_df()
+        st.session_state.sr_kpi_editor_version = st.session_state.get("sr_kpi_editor_version", 0) + 1
+
+
 def render_sprint_kpis_tab():
-    """Workbook tab: read-only view of the KPIs calculated in the Ingestion step (or the Sprint KPIs page)."""
+    """Show calculated KPIs with controls for PDF selection and removing rows."""
     st.markdown("#### 📊 Sprint KPIs")
     workbook_metrics = st.session_state.get("current_sprint_metrics")
     if not workbook_metrics:
@@ -122,22 +142,51 @@ def render_sprint_kpis_tab():
     else:
         st.caption(f"Sprint **{workbook_metrics.get('sprint_name') or 'current sprint'}** · {workbook_metrics.get('dates', '')}")
         all_kpis_df = sprint_kpi_summary_df(SPRINT_REVIEW_KPI_OPTIONS, workbook_metrics)
-        all_kpis_df = all_kpis_df[all_kpis_df["Value"].astype(str).str.strip() != ""].reset_index(drop=True)
+        hidden = set(st.session_state.get("sr_hidden_kpis", []))
+        all_kpis_df = all_kpis_df[
+            all_kpis_df["KPI"].isin(SPRINT_REVIEW_KPI_OPTIONS)
+            & ~all_kpis_df["KPI"].isin(hidden)
+            & (all_kpis_df["Value"].astype(str).str.strip() != "")
+        ].reset_index(drop=True)
         in_pdf = set(st.session_state.get("sprint_kpi_selection") or []) if st.session_state.get("include_sprint_kpis") else set()
         if all_kpis_df.empty:
-            st.info("The KPI sources returned no values for this sprint.")
+            st.info("No visible KPI values. Calculate KPIs or restore deleted rows.")
         else:
-            per_row = 4
-            for start in range(0, len(all_kpis_df), per_row):
-                cols = st.columns(per_row)
-                for col, (_, row) in zip(cols, all_kpis_df.iloc[start:start + per_row].iterrows()):
-                    with col.container(border=True):
-                        label = f"📄 {row['KPI']}" if row["KPI"] in in_pdf else row["KPI"]
-                        st.metric(label, str(row["Value"]))
-        if in_pdf:
-            st.caption("📄 = included in the Sprint Review PDF. Change the selection in step 🔌 Ingestion.")
-        else:
-            st.caption("The KPI section is not included in the PDF. Enable it in step 🔌 Ingestion.")
+            all_kpis_df.insert(0, "Select", False)
+            all_kpis_df["Value"] = all_kpis_df["Value"].astype(str)
+            all_kpis_df["In PDF"] = all_kpis_df["KPI"].isin(in_pdf)
+            editor_key = f"sr_kpi_editor_{st.session_state.get('sr_kpi_editor_version', 0)}"
+            st.data_editor(
+                all_kpis_df, key=editor_key, hide_index=True, use_container_width=True,
+                disabled=["KPI", "Value"],
+                column_config={"Select": st.column_config.CheckboxColumn("Select 🗑️", default=False),
+                               "In PDF": st.column_config.CheckboxColumn("In PDF")},
+                on_change=sync_workbook_kpi_pdf_selection, args=(editor_key, all_kpis_df["KPI"].tolist()),
+            )
+            edits = st.session_state.get(editor_key, {}).get("edited_rows", {})
+            selected = {int(index) for index, changes in edits.items()
+                        if changes.get("Select") and 0 <= int(index) < len(all_kpis_df)}
+            if st.button("Delete", key="btn_delete_sprint_kpis", disabled=not selected):
+                removed = set(all_kpis_df.iloc[sorted(selected)]["KPI"])
+                selection = st.session_state.get("sprint_kpi_selection", [])
+                previously_selected = set(st.session_state.get("sr_deleted_pdf_kpis", []))
+                st.session_state.sr_deleted_pdf_kpis = list(previously_selected | (removed & set(selection)))
+                st.session_state.sr_hidden_kpis = list(hidden | removed)
+                st.session_state.sprint_kpi_selection = [name for name in selection if name not in removed]
+                rebuild_current_sprint_kpi_df()
+                st.session_state.sr_kpi_editor_version = st.session_state.get("sr_kpi_editor_version", 0) + 1
+                st.rerun()
+        if hidden and st.button("Restore deleted KPIs", key="btn_restore_sprint_kpis"):
+            selected = set(st.session_state.get("sprint_kpi_selection", []))
+            selected.update(st.session_state.get("sr_deleted_pdf_kpis", []))
+            st.session_state.sprint_kpi_selection = [name for name in SPRINT_REVIEW_KPI_OPTIONS if name in selected]
+            st.session_state.sr_hidden_kpis = []
+            st.session_state.sr_deleted_pdf_kpis = []
+            rebuild_current_sprint_kpi_df()
+            st.session_state.sr_kpi_editor_version = st.session_state.get("sr_kpi_editor_version", 0) + 1
+            st.rerun()
+        st.caption("Use In PDF to choose report metrics; selecting one enables the KPI section. "
+                   "Deleting a row removes it from the PDF selection; restore it here or select it in Ingestion.")
 
 
 def check_any_selected(df_key, editor_key, display_df_indices):
@@ -1254,6 +1303,11 @@ if st.session_state.active_tab == "🔌 Ingestion":
 
     def _sync_sprint_kpi_selection():
         st.session_state.sprint_kpi_selection = list(st.session_state.sprint_kpi_selection_widget)
+        selected = set(st.session_state.sprint_kpi_selection)
+        st.session_state.sr_hidden_kpis = [name for name in st.session_state.get("sr_hidden_kpis", [])
+                                           if name not in selected]
+        st.session_state.sr_deleted_pdf_kpis = [name for name in st.session_state.get("sr_deleted_pdf_kpis", [])
+                                                 if name not in selected]
         rebuild_current_sprint_kpi_df()
 
     # Widget keys are separate from the persisted keys so the choice survives tab switches
@@ -1270,7 +1324,7 @@ if st.session_state.active_tab == "🔌 Ingestion":
         # (otherwise it stays stale until the selection changes).
         rebuild_current_sprint_kpi_df()
         current_selection = [
-            name for name in (st.session_state.get("sprint_kpi_selection") or default_sprint_review_kpis())
+            name for name in st.session_state.get("sprint_kpi_selection", default_sprint_review_kpis())
             if name in SPRINT_REVIEW_KPI_OPTIONS
         ]
         st.session_state.sprint_kpi_selection_widget = current_selection
